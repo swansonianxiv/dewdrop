@@ -47,5 +47,5 @@ export ARCH=x86_64
 export NO_STRIP=true
 export APPIMAGE_EXTRACT_AND_RUN=1
 export VERSION
-"$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUT_PATH"
+"$APPIMAGETOOL" "$APPDIR" "$OUT_PATH"
 chmod 0755 "$OUT_PATH"

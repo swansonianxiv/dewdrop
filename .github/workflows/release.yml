@@ -37,8 +37,13 @@ jobs:
       - name: Install icon tool
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin
 
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
       - name: Build release binaries
-        run: cargo build --release --locked --workspace
+        run: |
+          cargo build --release --locked --workspace
+          ldd target/release/dqxpenguin-gui target/release/dqxpenguin-cli
 
       - name: Assemble release tarball
         env:
