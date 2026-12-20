@@ -6,6 +6,7 @@ VERSION=${1:?usage: build_appimage.sh <version> <bin_dir> <out_path> [appimageto
 BIN_DIR=${2:?usage: build_appimage.sh <version> <bin_dir> <out_path> [appimagetool]}
 OUT_PATH=${3:?usage: build_appimage.sh <version> <bin_dir> <out_path> [appimagetool]}
 APPIMAGETOOL=${4:-appimagetool}
+RUNTIME_FILE=${5:-}
 
 for bin in dqxpenguin-gui dqxpenguin-cli; do
     if [[ ! -x "$BIN_DIR/$bin" ]]; then
@@ -46,6 +47,10 @@ mkdir -p "$(dirname -- "$OUT_PATH")"
 export ARCH=x86_64
 export NO_STRIP=true
 export APPIMAGE_EXTRACT_AND_RUN=1
+TOOL_ARGS=()
+if [[ -n "$RUNTIME_FILE" ]]; then
+    TOOL_ARGS+=(--runtime-file "$RUNTIME_FILE")
+fi
 export VERSION
-"$APPIMAGETOOL" "$APPDIR" "$OUT_PATH"
+"$APPIMAGETOOL" "${TOOL_ARGS[@]}" "$APPDIR" "$OUT_PATH"
 chmod 0755 "$OUT_PATH"

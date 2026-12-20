@@ -17,6 +17,8 @@ jobs:
     env:
       APPIMAGETOOL_VERSION: "1.9.1"
       APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+      TYPE2_RUNTIME_VERSION: "20251108"
+      TYPE2_RUNTIME_SHA256: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     steps:
       - uses: actions/checkout@v4
 
@@ -59,12 +61,15 @@ jobs:
           tar -C dist -czf "dist/dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" "dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu"
           rm -rf "$STAGE"
 
-      - name: Download and verify pinned appimagetool
+      - name: Download and verify pinned appimagetool and runtime
         run: |
           TOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          RUNTIME="$RUNNER_TEMP/runtime-x86_64"
           curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
           echo "${APPIMAGETOOL_SHA256}  ${TOOL}" | sha256sum -c -
           chmod 0755 "$TOOL"
+          curl -fsSL -o "$RUNTIME" "https://github.com/AppImage/type2-runtime/releases/download/${TYPE2_RUNTIME_VERSION}/runtime-x86_64"
+          echo "${TYPE2_RUNTIME_SHA256}  ${RUNTIME}" | sha256sum -c -
 
       - name: Build AppImage
         env:
@@ -74,7 +79,8 @@ jobs:
             "$VERSION" \
             target/release \
             "dist/DQXPenguin-${VERSION}-x86_64.AppImage" \
-            "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+            "$RUNNER_TEMP/appimagetool-x86_64.AppImage" \
+            "$RUNNER_TEMP/runtime-x86_64"
 
       - name: Smoke-test AppImage without FUSE
         env:
