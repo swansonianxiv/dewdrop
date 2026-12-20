@@ -8,7 +8,7 @@ Read this file and the relevant docs in [`docs/`](docs/) before making any plan 
 
 **DQXPenguin** is an open-source native Linux compatibility launcher enabling English-speaking Linux and Steam Deck users to install, configure, update, and play *Dragon Quest X Online* (with optional `dqxclarity` English translation) as smoothly as XIVLauncher — without requiring users to touch Wine, Proton, Winetricks, Protontricks, env vars, or a terminal.
 
-**Current phase:** **Milestone 1 (`T-004`–`T-009`) COMPLETE & VERIFIED (`dqxpenguin-core` + `dqxpenguin-cli`, 88/88 tests passing, 0 Clippy warnings, `#![forbid(unsafe_code)]`, byte-verified GPLv3 `LICENSE`, live read-only `check`/`game detect`/`clarity inspect-pack` & live Wine/UMU Win32 pipe harness + upstream runtime download/rollback `[EXPERIMENTALLY VERIFIED]`). Ready for user approval to start Milestone 2 (`T-010` Diagnostics + `T-011`/`T-012` `iced` GUI + `T-013` packaging) and/or deferred `T-003` live Clarity translation testing.** Do **not** scaffold `crates/dqxpenguin-gui` until the user explicitly approves M2.
+**Current phase:** **M0a + Milestone 1 (`c8d725f`) + `T-010` Privacy-Safe Diagnostics & Allowlist Exporter COMPLETE & VERIFIED (`dqxpenguin-core` + `dqxpenguin-cli`, 96/96 tests passing, 0 Clippy warnings, `#![forbid(unsafe_code)]`, read-only live M0a diagnostics preview verified zero sensitive leaks). Milestone 2 (`T-011`–`T-013`) is ACTIVE & USER-APPROVED (`crates/dqxpenguin-gui` is cleared to scaffold for `T-011`). Deferred `T-003` live Clarity translation testing remains pending.**
 
 ---
 

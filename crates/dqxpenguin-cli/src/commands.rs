@@ -5,7 +5,8 @@ use std::{
 };
 
 use super::{
-    ClarityAction, Command, ConfigAction, GameAction, PlayArgs, PrefixAction, RuntimeAction, Target,
+    ClarityAction, Command, ConfigAction, DiagnosticsAction, GameAction, PlayArgs, PrefixAction,
+    ReportFormat, RuntimeAction, Target,
 };
 use dqxpenguin_core::{
     CoreError,
@@ -15,6 +16,10 @@ use dqxpenguin_core::{
         inspect_clpk,
     },
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig},
+    diagnostics::{
+        DiagnosticExportFormat, SanitizedErrorEntry, collect_diagnostics, export_report,
+        format_json_preview, format_text_preview,
+    },
     game::{InstallCoordinator, InstallLaunchOptions, detect_dqx_at, detect_dqx_in_prefix},
     hash::{verify_sha256, verify_sha512},
     host_env::{SandboxKind, find_in_path},
@@ -516,6 +521,7 @@ fn runtime(action: RuntimeAction) -> Result<(), Box<dyn Error>> {
 pub(super) fn run(command: Command) -> Result<(), Box<dyn Error>> {
     match command {
         Command::Check { target, json } => check(target, json)?,
+        Command::Diagnostics { action } => diagnostics(action)?,
         Command::Update {
             target,
             no_relaunch_prompt,
@@ -620,6 +626,57 @@ pub(super) fn run(command: Command) -> Result<(), Box<dyn Error>> {
             }
             println!("Extracted to {}", dest.display());
         }
+    }
+    Ok(())
+}
+
+fn diagnostics(action: DiagnosticsAction) -> Result<(), Box<dyn Error>> {
+    use DiagnosticExportFormat::{Json, Text};
+    let (target, format, destination) = match action {
+        DiagnosticsAction::Preview { target, json } => {
+            (target, if json { Json } else { Text }, None)
+        }
+        DiagnosticsAction::Export {
+            output,
+            target,
+            format,
+            force,
+        } => {
+            let format = match format {
+                Some(ReportFormat::Json) => Json,
+                Some(ReportFormat::Text) => Text,
+                None if output
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json")) =>
+                {
+                    Json
+                }
+                None => Text,
+            };
+            (target, format, Some((output, force)))
+        }
+    };
+    let (_, profile) =
+        resolve_target(target).map_err(|_| "Could not resolve the diagnostics profile.")?;
+    let safe_error = |e: CoreError| SanitizedErrorEntry::from_core_error(&e).summary;
+    let paths = AppPaths::resolve().map_err(safe_error)?;
+    let state = RuntimeInstaller::new(paths).state().map_err(safe_error)?;
+    let report = collect_diagnostics(&profile, &state, SandboxKind::detect(), &OsProcessRunner)
+        .map_err(safe_error)?;
+    let preview = match format {
+        Json => format_json_preview(&report).map_err(safe_error)?,
+        Text => format_text_preview(&report),
+    };
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(preview.as_bytes())?;
+    stdout.flush()?;
+    if let Some((output, force)) = destination {
+        export_report(&report, &output, format, force).map_err(|error| match error {
+            CoreError::Io(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                "Report already exists. Use --force to replace it."
+            }
+            _ => "Could not save diagnostics. Check the destination and its permissions.",
+        })?;
     }
     Ok(())
 }

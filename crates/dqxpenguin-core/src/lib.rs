@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod clarity;
 pub mod config;
+pub mod diagnostics;
 pub mod error;
 pub mod game;
 pub mod hash;

@@ -29,6 +29,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Preview or save privacy-filtered diagnostics.
+    Diagnostics {
+        #[command(subcommand)]
+        action: DiagnosticsAction,
+    },
     /// Open the official launcher for updates.
     Update {
         #[command(flatten)]
@@ -135,6 +140,35 @@ struct PlayArgs {
     /// Skip the restart prompt when DQXBoot exits.
     #[arg(long)]
     no_relaunch_prompt: bool,
+}
+
+#[derive(Subcommand)]
+enum DiagnosticsAction {
+    /// Show a report without saving it.
+    Preview {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the preview and save the same report to a private file.
+    Export {
+        output: PathBuf,
+        #[command(flatten)]
+        target: Target,
+        /// Defaults to JSON for .json filenames and text otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// Replace an existing regular file.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ReportFormat {
+    Text,
+    Json,
 }
 
 #[derive(Subcommand)]
@@ -291,6 +325,50 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostics_arguments() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                ["cli", "diagnostics"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+        };
+        for args in [
+            &["preview"][..],
+            &[
+                "preview",
+                "--profile",
+                "trial",
+                "--prefix",
+                "/tmp/test",
+                "--json",
+            ],
+            &["export", "report.JSON"],
+            &[
+                "export",
+                "report",
+                "--format",
+                "text",
+                "--force",
+                "--profile",
+                "trial",
+                "--prefix",
+                "/tmp/test",
+            ],
+            &["export", "report", "--format", "json"],
+        ] {
+            parse(args).unwrap();
+        }
+        for args in [
+            &["export"][..],
+            &["export", "report", "--format", "zip"],
+            &["preview", "--force"],
+        ] {
+            assert!(parse(args).is_err());
+        }
+    }
+
     #[test]
     fn workflow_arguments() {
         for args in [
