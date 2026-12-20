@@ -1,7 +1,7 @@
 # Testing & Validation Strategy — DQXPenguin
 
 **Document status:** Planning baseline (December 19, 2026)  
-**Current test execution count:** **Host check (`T-001`) and base DQX Stages S1–S4 (`T-002`) `[EXPERIMENTALLY VERIFIED]` PASS on 2026-12-19** using `umu-run 1.4.3` + `cachyos-11.0-20261204-slr` (CachyOS `x86_64`, AMD RX 9070 XT dGPU, US trial account, no VPN — see [`docs/poc-results/M0a-base-dqx.md`](poc-results/M0a-base-dqx.md)). Stages **S5–S8** (DQXClarity + multi-provider live translation) remain **deferred** until M1 core code is underway; S9–S10 and alternate runtimes remain `[UNTESTED]`.
+**Current test execution count:** **Host check (`T-001`) and base DQX Stages S1–S4 (`T-002`) `[EXPERIMENTALLY VERIFIED]` PASS on 2026-12-19** using `umu-run 1.4.3` + `cachyos-11.0-20261204-slr` (CachyOS `x86_64`, AMD RX 9070 XT dGPU, US trial account, no VPN — see [`docs/poc-results/M0a-base-dqx.md`](poc-results/M0a-base-dqx.md)). **M1 (`c8d725f`), `T-010` (`9a8dbbc`), `T-011` headless (`d09fa93`), and `T-013` static/AppDir dry-run (`11b5a22`/`eb1f70e`) `[EXPERIMENTALLY VERIFIED]`** (108 workspace tests passing at `d09fa93`). **T-012** is in progress; live GUI walkthrough, AppImage execution, Stages **S5–S8** (`T-003`), S9–S10, and alternate runtimes remain `[UNTESTED]`.
 
 ---
 
@@ -87,3 +87,19 @@ Runs in GitHub Actions without Square Enix files, DQXClarity binaries, or accoun
 - Switching Proton version with stale `AppData/Local/Temp/.net` and `dxvk` caches → targeted repair recovers cleanly.
 - Prefix uninstall when Easy Play local data detected → blocks behind explicit confirmation explaining permanent character loss.
 - Missing i386/GL32 Flatpak extensions (`libdl.so.2` error simulation) → reports clear actionable message instead of silent crash.
+
+---
+
+## 7. M2 Morning Interactive Checklist (For Local Verification)
+
+Run from repository root after **T-012** lands (test against a copy or read-only inspection first; never delete `$HOME/.local/share/dqxpenguin-poc/prefixes/umu-default` unless you intend to lose unregistered Easy Play saves):
+
+1. **Launch GUI (GPU & software fallback):**
+   - `cargo run -p dqxpenguin-gui` — confirm window opens smoothly at `1280×800`, resizes cleanly down to `960×640`, and crisp Astoltia Dusk styling renders.
+   - `ICED_BACKEND=tiny-skia cargo run -p dqxpenguin-gui` — confirm software fallback renders cleanly.
+2. **First-Run Wizard:** Step through **Game Folder → Game Edition → Optional English Translation → System Check → Install & Setup**. Point at the existing M0a prefix read-only first, verify free space + Easy Play warning badge + all 11 providers + 3-tab **"What to Click"** guide (red warning on `一括アンインストール`).
+3. **Home View:** Confirm readiness badges, **Play in Japanese**, **Update Game** (relaunch banner), **Config Tool**, read-only **Inspect `.clpk` Pack…**, and collapsible **What to Click** guide.
+4. **Settings & Advanced:** Toggle Gamescope / GPU filter (`9070`), expand Advanced drawer, confirm backend toggle, pinned runtime catalog, `PROTON_USE_XALIA=0`, `PROTON_LOG=1`, `PROTON_USE_WINED3D=1`, and prefix metadata snapshot creation (safe).
+5. **Diagnostics:** Click **Generate / Refresh Preview**, check Text/JSON previews contain **zero** `$USER`, `$HOME`, or prefix paths, and test **Save Report…** to a temp path.
+6. **Uninstall Guard:** Open **Uninstall** while pointing at the M0a prefix — confirm it refuses to delete an unmanaged external folder and clearly warns about Easy Play data loss.
+7. **Optional deferred `T-003`:** Test DQXClarity install into `drive_c/dqxpenguin-tools/dqxclarity/` and **Play in English** (`SimultaneousLaunch`), verifying English menus + story + live NPC translation.
