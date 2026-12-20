@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# Preserve host library path so dqxpenguin-core scrubs AppImage overrides before
+# spawning umu-run, wine, or xdg-open.
+if [ -z "${APPIMAGE_ORIG_LD_LIBRARY_PATH+x}" ] && [ -n "${LD_LIBRARY_PATH+x}" ]; then
+    export APPIMAGE_ORIG_LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
+fi
+
+# UMU zipapp fallback requires Python 3.10+ on the host; warn without blocking
+# users on System Wine or a pre-installed distribution umu-run package.
+if ! command -v umu-run >/dev/null 2>&1; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        printf 'DQXPenguin warning: python3 not found; UMU zipapp fallback requires Python 3.10+.\n' >&2
+    elif ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+        printf 'DQXPenguin warning: host python3 is older than 3.10; UMU zipapp fallback requires Python 3.10+.\n' >&2
+    fi
+fi
+
+exec "$HERE/usr/bin/dqxpenguin-gui" "$@"

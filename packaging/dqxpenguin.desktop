@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=DQXPenguin
+GenericName=Game Launcher
+Comment=Native Linux compatibility launcher for Dragon Quest X Online
+Exec=dqxpenguin-gui
+Icon=dqxpenguin
+Terminal=false
+Categories=Game;
+Keywords=Dragon Quest X;DQX;Launcher;Wine;Proton;
+StartupWMClass=dqxpenguin-gui

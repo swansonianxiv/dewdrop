@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      APPIMAGETOOL_VERSION: "1.9.1"
+      APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches workspace version
+        id: meta
+        run: |
+          VERSION=$(python3 -c 'import re,pathlib; m=re.search(r"\[workspace\.package\][^\[]*?^version\s*=\s*\"([^\"]+)\"", pathlib.Path("Cargo.toml").read_text(), re.M|re.S); assert m; print(m.group(1))')
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "${GITHUB_REF_NAME#v}" != "$VERSION" ]]; then
+            printf 'tag %s does not match Cargo.toml version %s\n' "$GITHUB_REF_NAME" "$VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install icon tool
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin
+
+      - name: Build release binaries
+        run: cargo build --release --locked --workspace
+
+      - name: Assemble release tarball
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          STAGE="dist/dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu"
+          mkdir -p "$STAGE"
+          install -m 0755 target/release/dqxpenguin-gui target/release/dqxpenguin-cli "$STAGE/"
+          install -m 0644 LICENSE README.md "$STAGE/"
+          install -m 0644 packaging/README.md "$STAGE/INSTALL.md"
+          install -m 0644 packaging/dqxpenguin.desktop "$STAGE/dqxpenguin.desktop"
+          install -m 0644 assets/icon.svg "$STAGE/dqxpenguin.svg"
+          tar -C dist -czf "dist/dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" "dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu"
+          rm -rf "$STAGE"
+
+      - name: Download and verify pinned appimagetool
+        run: |
+          TOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+          echo "${APPIMAGETOOL_SHA256}  ${TOOL}" | sha256sum -c -
+          chmod 0755 "$TOOL"
+
+      - name: Build AppImage
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          bash packaging/appimage/build_appimage.sh \
+            "$VERSION" \
+            target/release \
+            "dist/DQXPenguin-${VERSION}-x86_64.AppImage" \
+            "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+
+      - name: Smoke-test AppImage without FUSE
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          TEST_DIR=$(mktemp -d)
+          APPIMAGE="$PWD/dist/DQXPenguin-${VERSION}-x86_64.AppImage"
+          (cd "$TEST_DIR" && "$APPIMAGE" --appimage-extract >/dev/null && ./squashfs-root/usr/bin/dqxpenguin-cli --version)
+          rm -rf "$TEST_DIR"
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum dqxpenguin-*.tar.gz DQXPenguin-*.AppImage > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dqxpenguin-linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/SHA256SUMS.txt
