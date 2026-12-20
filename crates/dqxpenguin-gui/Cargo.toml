@@ -1,0 +1,27 @@
+[package]
+name = "dqxpenguin-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["wgpu", "tiny-skia", "tokio", "svg", "advanced-shaping", "x11", "wayland"]
+wgpu = ["iced/wgpu"]
+tiny-skia = ["iced/tiny-skia"]
+tokio = ["iced/tokio"]
+svg = ["iced/svg"]
+advanced-shaping = ["iced/advanced-shaping"]
+x11 = ["iced/x11"]
+wayland = ["iced/wayland"]
+
+[dependencies]
+dqxpenguin-core = { path = "../dqxpenguin-core" }
+iced.workspace = true
+rfd.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+iced = { workspace = true, features = ["advanced"] }
+iced_tiny_skia = { version = "0.14", default-features = false }
+tempfile.workspace = true
