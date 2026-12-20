@@ -1,0 +1,559 @@
+//! Isolated Clarity installation, read-only health checks and launch planning.
+pub mod clpk;
+pub mod install;
+
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    os::unix::fs::MetadataExt,
+    path::{Component, Path, PathBuf},
+};
+
+use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::{
+    CoreError, Result,
+    config::TranslationProviderKind,
+    game::{DQX_WIN_GAME_DIR, detect_dqx_in_prefix},
+    paths::isolated_clarity_dir,
+    runtime::{CompatibilityBackend, LaunchRequest, ProtonVerb, SpawnSpec},
+};
+
+pub use clpk::{ClpkDigestStatus, ClpkInspection, inspect_clpk};
+pub use install::{
+    CLARITY_LATEST_ZIP_URL, CLARITY_MAX_ZIP_BYTES, ClarityInstallResult, ClarityManager,
+    KNOWN_DRAGONHOOK_V690_SHA256,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ProviderTier {
+    PaidApi,
+    FreeApi,
+    SelfHostedLocal,
+    Diagnostic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TranslationProviderInfo {
+    pub kind: TranslationProviderKind,
+    pub clarity_key: &'static str,
+    pub display_name: &'static str,
+    pub tier: ProviderTier,
+    pub requires_api_key: bool,
+    pub supports_custom_endpoint: bool,
+    pub default_endpoint: Option<&'static str>,
+    pub notes: &'static str,
+}
+
+// [CONFIRMED FROM SOURCE] BackendFactory.cs and AppConfig.cs at 618c48bdcdcd554011f8b6de2f23effa3e940159.
+pub fn all_translation_providers() -> &'static [TranslationProviderInfo] {
+    use ProviderTier::*;
+    use TranslationProviderKind as Kind;
+    const KEYS: &str = "Clarity stores API keys in plaintext in user_settings.ini.";
+    const OPTIONAL: &str = "Depends on the server. Clarity stores optional API keys in plaintext in user_settings.ini.";
+    &[
+        TranslationProviderInfo {
+            kind: Kind::DeepL,
+            clarity_key: "deepl",
+            display_name: "DeepL",
+            tier: PaidApi,
+            requires_api_key: true,
+            supports_custom_endpoint: false,
+            default_endpoint: Some("https://api.deepl.com/v2/translate"),
+            notes: KEYS,
+        },
+        TranslationProviderInfo {
+            kind: Kind::OpenAi,
+            clarity_key: "chatgpt",
+            display_name: "OpenAI",
+            tier: PaidApi,
+            requires_api_key: true,
+            supports_custom_endpoint: false,
+            default_endpoint: Some("https://api.openai.com/v1/chat/completions"),
+            notes: KEYS,
+        },
+        TranslationProviderInfo {
+            kind: Kind::OpenAiCompatible,
+            clarity_key: "openaicompat",
+            display_name: "OpenAI compatible",
+            tier: SelfHostedLocal,
+            requires_api_key: false,
+            supports_custom_endpoint: true,
+            default_endpoint: Some("http://localhost:8080/v1"),
+            notes: OPTIONAL,
+        },
+        TranslationProviderInfo {
+            kind: Kind::GoogleCloud,
+            clarity_key: "google",
+            display_name: "Google Cloud Translation",
+            tier: PaidApi,
+            requires_api_key: true,
+            supports_custom_endpoint: false,
+            default_endpoint: Some("https://translation.googleapis.com/language/translate/v2"),
+            notes: KEYS,
+        },
+        TranslationProviderInfo {
+            kind: Kind::GoogleFree,
+            clarity_key: "googlefree",
+            display_name: "Google Translate (web)",
+            tier: FreeApi,
+            requires_api_key: false,
+            supports_custom_endpoint: false,
+            default_endpoint: Some("https://translate.google.com/m"),
+            notes: "Uses the mobile translation page.",
+        },
+        TranslationProviderInfo {
+            kind: Kind::GoogleTranslatePa,
+            clarity_key: "googletranslatepa",
+            display_name: "Google Translate PA",
+            tier: FreeApi,
+            requires_api_key: false,
+            supports_custom_endpoint: false,
+            default_endpoint: Some("https://translate.googleapis.com/translate_a/single"),
+            notes: "Uses the Google Translate web endpoint.",
+        },
+        TranslationProviderInfo {
+            kind: Kind::LibreTranslate,
+            clarity_key: "libretranslate",
+            display_name: "LibreTranslate",
+            tier: SelfHostedLocal,
+            requires_api_key: false,
+            supports_custom_endpoint: true,
+            default_endpoint: Some("https://libretranslate.com"),
+            notes: OPTIONAL,
+        },
+        TranslationProviderInfo {
+            kind: Kind::Yandex,
+            clarity_key: "yandex",
+            display_name: "Yandex",
+            tier: FreeApi,
+            requires_api_key: false,
+            supports_custom_endpoint: false,
+            default_endpoint: Some("https://translate.yandex.net/api/v1/tr.json/translate"),
+            notes: "Uses the Android translation endpoint.",
+        },
+        TranslationProviderInfo {
+            kind: Kind::Ollama,
+            clarity_key: "ollama",
+            display_name: "Ollama",
+            tier: SelfHostedLocal,
+            requires_api_key: false,
+            supports_custom_endpoint: true,
+            default_endpoint: Some("http://127.0.0.1:11434"),
+            notes: "Use http://127.0.0.1:11434 under Wine. The web pipe times out after 6 s, so slow responses may be lost.",
+        },
+        TranslationProviderInfo {
+            kind: Kind::Echo,
+            clarity_key: "echo",
+            display_name: "Echo",
+            tier: Diagnostic,
+            requires_api_key: false,
+            supports_custom_endpoint: false,
+            default_endpoint: None,
+            notes: "Returns the input for testing.",
+        },
+        TranslationProviderInfo {
+            kind: Kind::None,
+            clarity_key: "none",
+            display_name: "Disabled",
+            tier: Diagnostic,
+            requires_api_key: false,
+            supports_custom_endpoint: false,
+            default_endpoint: None,
+            notes: "Disables machine translation.",
+        },
+    ]
+}
+
+pub fn provider_info(kind: TranslationProviderKind) -> &'static TranslationProviderInfo {
+    all_translation_providers()
+        .iter()
+        .find(|info| info.kind == kind)
+        .expect("every provider has registry metadata")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DragonHookStatus {
+    pub installed: bool,
+    pub path: PathBuf,
+    pub observed_sha256: Option<String>,
+    pub matches_v690_reference: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClarityStatus {
+    pub installed: bool,
+    pub install_dir: PathBuf,
+    pub executable: Option<PathBuf>,
+    pub version_update: Option<String>,
+    pub dragonhook: Option<DragonHookStatus>,
+    pub language_packs: Vec<ClpkInspection>,
+    pub warnings: Vec<String>,
+}
+
+// Also guard caller-supplied paths (inspect-pack, --local-zip, --prefix).
+fn check_path(path: &Path) -> Result<()> {
+    let mut clarity = false;
+    for part in std::path::absolute(path)?.components() {
+        let name = part.as_os_str();
+        if part == Component::ParentDir
+            || name.eq_ignore_ascii_case("user_settings.ini")
+            || (clarity && name.eq_ignore_ascii_case("cache"))
+        {
+            return Err(CoreError::InvalidPath(path.into()));
+        }
+        clarity = name.eq_ignore_ascii_case("dqxclarity");
+    }
+    Ok(())
+}
+
+fn directory_exists(path: &Path) -> Result<bool> {
+    check_path(path)?;
+    match openat2(
+        CWD,
+        path,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    ) {
+        Ok(_) => Ok(true),
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(e) => Err(io::Error::from(e).into()),
+    }
+}
+
+fn regular_exists(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && meta.nlink() == 1 => Ok(true),
+        Ok(_) => Err(CoreError::InvalidPath(path.into())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn open_regular(path: &Path) -> Result<File> {
+    check_path(path)?;
+    if !regular_exists(path)? {
+        return Err(CoreError::InvalidPath(path.into()));
+    }
+    let file = File::from(
+        openat2(
+            CWD,
+            path,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS,
+        )
+        .map_err(io::Error::from)?,
+    );
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(CoreError::InvalidPath(path.into()));
+    }
+    Ok(file)
+}
+
+fn read_version(dir: &Path) -> Result<Option<String>> {
+    let path = dir.join("version.update");
+    if !regular_exists(&path)? {
+        return Ok(None);
+    }
+    let file = open_regular(&path)?;
+    if file.metadata()?.len() > 64 {
+        return Err(CoreError::PrefixFileTooLarge { path });
+    }
+    let mut version = String::new();
+    file.take(64).read_to_string(&mut version)?;
+    Ok(Some(version.trim().to_owned()))
+}
+
+fn inspect_hook(prefix: &Path) -> Result<Option<DragonHookStatus>> {
+    let Some(game) = detect_dqx_in_prefix(prefix)? else {
+        return Ok(None);
+    };
+    let path = game.root_dir.join("Game/version.dll");
+    let installed = regular_exists(&path)?;
+    let observed_sha256 = if installed {
+        let mut file = open_regular(&path)?;
+        let mut digest = Sha256::new();
+        let mut buffer = [0; 65536];
+        loop {
+            let n = file.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            digest.update(&buffer[..n]);
+        }
+        Some(hex::encode(digest.finalize()))
+    } else {
+        None
+    };
+    Ok(Some(DragonHookStatus {
+        installed,
+        path,
+        matches_v690_reference: observed_sha256.as_deref() == Some(KNOWN_DRAGONHOOK_V690_SHA256),
+        observed_sha256,
+    }))
+}
+
+pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
+    directory_exists(prefix_dir)?;
+    let install_dir = isolated_clarity_dir(prefix_dir);
+    directory_exists(&install_dir)?;
+    let exe = install_dir.join("dqxclarity.exe");
+    let executable = regular_exists(&exe)?.then_some(exe);
+    let version_update = read_version(&install_dir)?;
+    let dragonhook = inspect_hook(prefix_dir)?;
+    let mut warnings = vec![];
+    if dragonhook
+        .as_ref()
+        .is_some_and(|h| h.installed && !h.matches_v690_reference)
+    {
+        warnings.push(
+            "Game/version.dll differs from the v6.9.0 reference. Clarity may overwrite it.".into(),
+        );
+    }
+    let mut language_packs = vec![];
+    let packs = install_dir.join("language-packs");
+    if directory_exists(&packs)? {
+        let mut paths = fs::read_dir(packs)?
+            .map(|e| e.map(|entry| entry.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        paths.sort();
+        for path in paths {
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("clpk"))
+            {
+                match inspect_clpk(&path) {
+                    Ok(pack) => language_packs.push(pack),
+                    Err(e) => warnings.push(format!("Could not inspect {path:?}: {e}")),
+                }
+            }
+        }
+    }
+    Ok(ClarityStatus {
+        installed: executable.is_some(),
+        install_dir,
+        executable,
+        version_update,
+        dragonhook,
+        language_packs,
+        warnings,
+    })
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ClarityLaunchOptions {
+    pub autorun: bool,
+    pub dxvk_device_filter: Option<String>,
+    pub dri_prime: Option<String>,
+    pub use_gamescope: bool,
+    pub gamescope_resolution: Option<(u32, u32)>,
+    pub enable_proton_log: bool,
+    pub proton_log_dir: Option<PathBuf>,
+    pub disable_xalia: bool,
+    pub use_wined3d: bool,
+    pub locale: Option<String>,
+    pub extra_dll_overrides: Vec<(String, String)>,
+}
+
+/// Start only Clarity. Users select SimultaneousLaunch in Clarity itself.
+/// The optional /r invokes its configured Run action without changing that setting.
+pub fn build_clarity_launch_spec(
+    backend: &dyn CompatibilityBackend,
+    prefix_dir: &Path,
+    opts: &ClarityLaunchOptions,
+) -> Result<SpawnSpec> {
+    directory_exists(prefix_dir)?;
+    let dir = isolated_clarity_dir(prefix_dir);
+    let executable = dir.join("dqxclarity.exe");
+    if !directory_exists(&dir)? || !regular_exists(&executable)? {
+        return Err(CoreError::ClarityMissing(executable));
+    }
+    let mut dll_overrides = opts.extra_dll_overrides.clone();
+    dll_overrides.push(("version".into(), "n,b".into()));
+    backend.build_launch_spec(&LaunchRequest {
+        executable,
+        args: if opts.autorun {
+            vec!["/r".into()]
+        } else {
+            vec![]
+        },
+        cwd: Some(dir),
+        prefix_dir: prefix_dir.into(),
+        wine_path: Some(DQX_WIN_GAME_DIR.into()),
+        dll_overrides,
+        dxvk_device_filter: opts.dxvk_device_filter.clone(),
+        dri_prime: opts.dri_prime.clone(),
+        use_gamescope: opts.use_gamescope,
+        gamescope_resolution: opts.gamescope_resolution,
+        enable_proton_log: opts.enable_proton_log,
+        proton_log_dir: opts.proton_log_dir.clone(),
+        disable_xalia: opts.disable_xalia,
+        use_wined3d: opts.use_wined3d,
+        locale: opts.locale.clone(),
+        proton_verb: ProtonVerb::WaitForExitAndRun,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{paths::default_dqx_dir, runtime::UmuProtonBackend};
+    use rustix::{fd::OwnedFd, fs::inotify};
+    use std::os::unix::fs::symlink;
+
+    pub(super) fn watch_secret(path: &Path) -> OwnedFd {
+        let watcher = inotify::init(inotify::CreateFlags::NONBLOCK).unwrap();
+        inotify::add_watch(&watcher, path, inotify::WatchFlags::ALL_EVENTS).unwrap();
+        watcher
+    }
+
+    pub(super) fn assert_untouched(watcher: &OwnedFd) {
+        assert_eq!(
+            rustix::io::read(watcher, &mut [0u8; 512]),
+            Err(rustix::io::Errno::WOULDBLOCK)
+        );
+    }
+
+    #[test]
+    fn no_access_to_settings_or_cookies_even_on_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let dir = isolated_clarity_dir(prefix);
+        let cache = prefix.join("drive_c/users/steamuser/AppData/Roaming/dqxclarity/cache");
+        fs::create_dir_all(&cache).unwrap();
+        fs::create_dir_all(dir.join("language-packs")).unwrap();
+        let settings = dir.join("user_settings.ini");
+        let cookie = cache.join("session.clpk");
+        let secret = "SYNTHETIC_SECRET_456";
+        for path in [&settings, &cookie] {
+            fs::write(path, secret).unwrap();
+        }
+        fs::write(dir.join("dqxclarity.exe"), []).unwrap();
+        fs::write(dir.join("version.update"), "6.9.0\n").unwrap();
+        symlink(&settings, dir.join("language-packs/bad.clpk")).unwrap();
+        let settings_watch = watch_secret(&settings);
+        let cookie_watch = watch_secret(&cookie);
+        let status = inspect_clarity_status(prefix).unwrap();
+        assert!(status.installed && !status.warnings.is_empty());
+        assert_eq!(status.version_update.as_deref(), Some("6.9.0"));
+        assert!(!serde_json::to_string(&status).unwrap().contains(secret));
+        assert!(!format!("{status:?}").contains(secret));
+        fs::remove_file(dir.join("version.update")).unwrap();
+        symlink(&settings, dir.join("version.update")).unwrap();
+        for err in [
+            inspect_clarity_status(prefix).unwrap_err(),
+            inspect_clpk(&settings).unwrap_err(),
+            inspect_clpk(&cookie).unwrap_err(),
+        ] {
+            assert!(!format!("{err} {err:?}").contains(secret));
+        }
+        assert_untouched(&settings_watch);
+        assert_untouched(&cookie_watch);
+    }
+
+    #[test]
+    fn detects_hook_and_bounds_the_version_without_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let root = default_dqx_dir(prefix);
+        let empty = inspect_clarity_status(prefix).unwrap();
+        assert!(!empty.installed && empty.dragonhook.is_none());
+        assert_eq!(fs::read_dir(prefix).unwrap().count(), 0);
+        for name in ["Boot/DQXBoot.exe", "Game/DQXGame.exe", "Game/version.dll"] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"test").unwrap();
+        }
+        let status = inspect_clarity_status(prefix).unwrap();
+        let hook = status.dragonhook.unwrap();
+        assert!(hook.installed && !hook.matches_v690_reference);
+        assert_eq!(
+            hook.observed_sha256.unwrap(),
+            hex::encode(Sha256::digest(b"test"))
+        );
+        fs::create_dir_all(&status.install_dir).unwrap();
+        fs::write(status.install_dir.join("version.update"), [b'a'; 65]).unwrap();
+        assert!(matches!(
+            inspect_clarity_status(prefix),
+            Err(CoreError::PrefixFileTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn registry_covers_all_provider_keys() {
+        use TranslationProviderKind::*;
+        let expected = [
+            (DeepL, "deepl"),
+            (OpenAi, "chatgpt"),
+            (OpenAiCompatible, "openaicompat"),
+            (GoogleCloud, "google"),
+            (GoogleFree, "googlefree"),
+            (GoogleTranslatePa, "googletranslatepa"),
+            (LibreTranslate, "libretranslate"),
+            (Yandex, "yandex"),
+            (Ollama, "ollama"),
+            (Echo, "echo"),
+            (None, "none"),
+        ];
+        assert_eq!(all_translation_providers().len(), expected.len());
+        for (kind, key) in expected {
+            let p = provider_info(kind);
+            assert_eq!(p.clarity_key, key);
+            if p.requires_api_key {
+                assert!(p.notes.contains("plaintext") && p.notes.contains("user_settings.ini"));
+            }
+        }
+        assert_eq!(
+            provider_info(Ollama).default_endpoint,
+            Some("http://127.0.0.1:11434")
+        );
+        assert!(provider_info(Ollama).notes.contains("6 s"));
+    }
+
+    #[test]
+    fn builds_one_umu_invocation_and_rejects_executable_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let dir = isolated_clarity_dir(prefix);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("dqxclarity.exe");
+        let backend = UmuProtonBackend {
+            umu_run: "/bin/umu-run".into(),
+            proton_path: "/fake/proton".into(),
+        };
+        let mut opts = ClarityLaunchOptions {
+            autorun: true,
+            extra_dll_overrides: vec![
+                ("Version.dll".into(), "b".into()),
+                ("test".into(), "n".into()),
+            ],
+            ..Default::default()
+        };
+        assert!(build_clarity_launch_spec(&backend, prefix, &opts).is_err());
+        fs::write(&exe, []).unwrap();
+        let spec = build_clarity_launch_spec(&backend, prefix, &opts).unwrap();
+        assert_eq!(spec.env["WINEDLLOVERRIDES"], "test=n;version=n,b");
+        assert_eq!(spec.env["WINEPATH"], DQX_WIN_GAME_DIR);
+        assert_eq!(spec.env["PROTON_VERB"], "waitforexitandrun");
+        assert_eq!(spec.env["WINEPREFIX"], prefix.to_str().unwrap());
+        assert_eq!(spec.cwd.as_deref(), Some(dir.as_path()));
+        assert_eq!(spec.args, [exe.to_str().unwrap(), "/r"]);
+        opts.autorun = false;
+        assert_eq!(
+            build_clarity_launch_spec(&backend, prefix, &opts)
+                .unwrap()
+                .args
+                .len(),
+            1
+        );
+        fs::remove_file(&exe).unwrap();
+        symlink("/bin/true", &exe).unwrap();
+        assert!(build_clarity_launch_spec(&backend, prefix, &opts).is_err());
+    }
+}
