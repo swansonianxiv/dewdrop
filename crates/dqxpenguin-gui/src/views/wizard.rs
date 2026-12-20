@@ -752,7 +752,7 @@ impl Guide {
     }
 }
 
-fn guide(tab: Guide) -> Element<'static, Message> {
+pub(crate) fn guide(tab: Guide) -> Element<'static, Message> {
     let mut tabs = row![].spacing(8);
     for (id, label) in [
         (Guide::Installer, "1. Installer"),

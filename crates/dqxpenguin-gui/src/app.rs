@@ -5,22 +5,33 @@ use std::{
 
 use crate::views::{
     self,
+    diagnostics::Preview,
+    errors::UserError,
     wizard::{Guide, Step},
 };
 use dqxpenguin_core::{
     CoreError, Result,
-    clarity::ClarityManager,
+    clarity::{ClarityManager, ClpkInspection, inspect_clpk},
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind},
-    diagnostics::{DiagnosticErrorCategory, SanitizedErrorEntry},
+    diagnostics::{DiagnosticErrorCategory, DiagnosticExportFormat, export_report},
     game::{InstallCoordinator, InstallLaunchOptions, detect_dqx_in_prefix},
     host_env::find_in_path,
+    lock::PrefixLock,
     paths::AppPaths,
-    prefix::deps::DiskSpaceStatus,
-    runtime::{
-        CompatibilityBackend, OsProcessRunner, RuntimeInstaller, SystemWineBackend,
-        UmuProtonBackend, WineWow64Mode, umu::discover_proton_installations,
+    prefix::{
+        self, PrefixManager,
+        deps::DiskSpaceStatus,
+        snapshot::{self, PrefixSnapshotMeta},
     },
-    session::{PreflightSummary, SessionProcessRunner, run_preflight_check},
+    runtime::{
+        CompatibilityBackend, OsProcessRunner, ProcessRunner, RuntimeCatalog, RuntimeInstaller,
+        RuntimeState, SystemWineBackend, UmuProtonBackend, WineWow64Mode,
+        umu::discover_proton_installations,
+    },
+    session::{
+        GameSessionSupervisor, LaunchMode, PreflightSummary, SessionLaunchOptions,
+        SessionProcessRunner, run_preflight_check,
+    },
 };
 use iced::{
     Element, Task,
@@ -47,6 +58,8 @@ pub enum Picker {
     Folder,
     Trial,
     Expansion,
+    Pack,
+    Report(DiagnosticExportFormat),
 }
 
 impl Picker {
@@ -67,7 +80,10 @@ impl Picker {
             clarity = part.eq_ignore_ascii_case("dqxclarity");
         }
         match self {
-            Self::Folder => true,
+            Self::Folder | Self::Report(_) => true,
+            Self::Pack => path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("clpk")),
             Self::Trial => path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")),
@@ -89,6 +105,21 @@ impl Picker {
         let dialog = rfd::AsyncFileDialog::new();
         let file = match self {
             Self::Folder => dialog.pick_folder().await,
+            Self::Pack => {
+                dialog
+                    .add_filter("Language pack", &["clpk"])
+                    .pick_file()
+                    .await
+            }
+            Self::Report(format) => {
+                dialog
+                    .set_file_name(match format {
+                        DiagnosticExportFormat::Text => "dqxpenguin-report.txt",
+                        DiagnosticExportFormat::Json => "dqxpenguin-report.json",
+                    })
+                    .save_file()
+                    .await
+            }
             Self::Trial => {
                 dialog
                     .add_filter("Square Enix trial", &["zip"])
@@ -112,12 +143,34 @@ pub enum Job {
     Trial,
     Expansion,
     Clarity,
+    Launch(LaunchMode),
+    Runtime(usize),
+    Rollback,
+    Snapshot,
+    Restore(usize),
+    ClearCaches,
+    Delete,
+    Preview,
+    Export,
+    Inspect,
 }
 
 impl Job {
     pub fn activity(self) -> &'static str {
         match self {
             Self::Save => "Saving preferences…",
+            Self::Launch(LaunchMode::UpdateOnly) => "Updating via DQXBoot…",
+            Self::Launch(LaunchMode::ConfigUtility) => "Running DQXConfig…",
+            Self::Launch(_) => "Game session in progress…",
+            Self::Runtime(_) => "Installing or activating the selected release…",
+            Self::Rollback => "Switching Proton versions…",
+            Self::Snapshot => "Saving metadata…",
+            Self::Restore(_) => "Restoring metadata…",
+            Self::ClearCaches => "Clearing runtime caches…",
+            Self::Delete => "Removing the managed game folder…",
+            Self::Preview => "Collecting diagnostics…",
+            Self::Export => "Saving report…",
+            Self::Inspect => "Inspecting language pack…",
             Self::Trial => "Preparing or running the trial installer…",
             Self::Expansion => "Running the expansion installer…",
             Self::Clarity => "Installing DQXClarity in its own folder…",
@@ -125,7 +178,7 @@ impl Job {
     }
 }
 
-type Outcome<T> = std::result::Result<T, String>;
+type Outcome<T> = std::result::Result<T, Arc<UserError>>;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -135,6 +188,24 @@ pub enum Message {
     Step(Step),
     Guide(Guide),
     Details,
+    Dismiss,
+    ToggleGuide,
+    Autorun,
+    Advanced,
+    Backend(BackendKind),
+    Gamescope,
+    Xalia,
+    ProtonLog,
+    WineD3d,
+    Dxvk(String),
+    Prime(String),
+    ManagedProton,
+    ArmRestore(Option<usize>),
+    AcceptLoss,
+    ArmDelete,
+    Format(DiagnosticExportFormat),
+    Previewed(Outcome<Arc<Preview>>),
+    Inspected(Outcome<Arc<ClpkInspection>>),
     Browse(Picker),
     Picked(Picker, Option<PathBuf>),
     DefaultFolder,
@@ -144,21 +215,31 @@ pub enum Message {
     Provider(TranslationProviderKind),
     Scan,
     Scanned(Outcome<Arc<Check>>),
+    OfficialOnly(OfficialStatus, Arc<UserError>),
     Start(Job),
     Done(Job, Outcome<&'static str>),
     Finish,
+}
+
+#[derive(Debug, Clone)]
+pub struct OfficialStatus {
+    pub easy_play: bool,
+    gamescope: bool,
 }
 
 #[derive(Debug)]
 pub struct Check {
     pub report: PreflightSummary,
     pub engine: bool,
+    pub runtime: Outcome<RuntimeState>,
+    pub snapshots: Outcome<Vec<PrefixSnapshotMeta>>,
+    pub prefix_exists: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct Setup {
     config: AppConfig,
-    config_file: PathBuf,
+    pub paths: Arc<AppPaths>,
     default_folder: PathBuf,
     pub saved: bool,
     pub screen: Screen,
@@ -167,8 +248,20 @@ pub struct Setup {
     pub trial: Option<PathBuf>,
     pub expansion: Option<PathBuf>,
     pub details: bool,
+    pub advanced: bool,
+    pub show_guide: bool,
+    pub autorun: bool,
+    pub use_wined3d: bool,
+    pub restore: Option<usize>,
+    pub accept_loss: bool,
+    pub armed: bool,
+    pub relaunch: bool,
+    pub format: DiagnosticExportFormat,
+    pub preview: Option<Arc<Preview>>,
+    pub pack: Option<Arc<ClpkInspection>>,
     pub guide: Guide,
     pub check: Option<Arc<Check>>,
+    pub official_only: Option<OfficialStatus>,
     pub scanning: bool,
     pub picking: bool,
     pub job: Option<Job>,
@@ -176,19 +269,17 @@ pub struct Setup {
     pub error: Option<String>,
 }
 
-fn safe_error(error: CoreError) -> String {
-    let entry = SanitizedErrorEntry::from_core_error(&error);
-    match entry.category {
-        DiagnosticErrorCategory::Runtime => {
-            "Compatibility engine unavailable. Check your installation and try again.".into()
-        }
-        DiagnosticErrorCategory::Prefix => {
-            "Check the game folder and close any running game windows.".into()
-        }
-        DiagnosticErrorCategory::Configuration => {
-            "Settings could not be read or saved. Check your configuration and backup.".into()
-        }
-        _ => entry.summary,
+fn safe_error(error: CoreError) -> Arc<UserError> {
+    Arc::new(UserError::from_core_error(&error))
+}
+
+// Core managers take ownership. Keep every job on the same XDG roots as startup.
+fn owned_paths(paths: &AppPaths) -> AppPaths {
+    AppPaths {
+        config_dir: paths.config_dir.clone(),
+        data_dir: paths.data_dir.clone(),
+        cache_dir: paths.cache_dir.clone(),
+        state_dir: paths.state_dir.clone(),
     }
 }
 
@@ -197,7 +288,7 @@ async fn worker<T: Send + 'static>(
 ) -> Outcome<T> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| "The background task stopped. Please retry.".to_owned())?
+        .map_err(|_| safe_error(CoreError::InvalidLaunch("background task stopped")))?
         .map_err(safe_error)
 }
 
@@ -232,7 +323,7 @@ impl App {
                     task
                 }
                 Err(e) => {
-                    *self = Self::Failed(e);
+                    *self = Self::Failed(e.message());
                     Task::none()
                 }
             },
@@ -267,7 +358,7 @@ impl Setup {
         let game = detect_dqx_in_prefix(&profile.prefix_dir).is_ok_and(|game| game.is_some());
         Ok(Self {
             config,
-            config_file,
+            paths: Arc::new(owned_paths(paths)),
             default_folder,
             saved,
             screen: if saved && game {
@@ -284,8 +375,20 @@ impl Setup {
             trial: None,
             expansion: None,
             details: false,
+            advanced: false,
+            show_guide: false,
+            autorun: false,
+            use_wined3d: false,
+            restore: None,
+            accept_loss: false,
+            armed: false,
+            relaunch: false,
+            format: DiagnosticExportFormat::Text,
+            preview: None,
+            pack: None,
             guide: Guide::Installer,
             check: None,
+            official_only: None,
             scanning: false,
             picking: false,
             job: None,
@@ -294,12 +397,21 @@ impl Setup {
         })
     }
 
+    pub fn name(&self) -> &str {
+        &self.config.active_profile
+    }
+
+    pub fn managed(&self) -> bool {
+        self.profile().prefix_dir == self.default_folder
+    }
+
     pub fn profile(&self) -> &ProfileConfig {
         &self.config.profiles[&self.config.active_profile]
     }
 
     fn edit(&mut self) -> &mut ProfileConfig {
         self.saved = false;
+        self.preview = None;
         self.notice = None;
         self.config
             .profiles
@@ -315,15 +427,47 @@ impl Setup {
         self.scanning || self.picking || self.job.is_some()
     }
 
+    pub fn ready(&self, english: bool) -> bool {
+        if let Some(status) = &self.official_only {
+            return !english && (!self.profile().use_gamescope || status.gamescope);
+        }
+        self.check.as_ref().is_some_and(|c| {
+            c.engine
+                && c.report.game.is_some()
+                && (!self.profile().use_gamescope || c.report.dependencies.gamescope.is_some())
+                && if english {
+                    self.profile().clarity_enabled && c.report.ready_for_english_play
+                } else {
+                    c.report.ready_for_japanese_play
+                }
+        })
+    }
+
+    pub fn can_arm(&self) -> bool {
+        self.screen == Screen::Uninstall
+            && !self.busy()
+            && self.managed()
+            && self.check.as_ref().is_some_and(|c| {
+                c.prefix_exists
+                    && c.report.prefix_dir == self.profile().prefix_dir
+                    && (c.report.easy_play.is_none() || self.accept_loss)
+            })
+    }
+
     pub fn allowed(&self, job: Job) -> bool {
-        if self.busy() || self.step != Step::Install {
+        if self.busy() {
             return false;
         }
+        let setup = self.screen == Screen::Wizard && self.step == Step::Install;
+        let home = self.screen == Screen::Home;
+        let advanced = self.screen == Screen::Settings && self.advanced;
         let check = self.check.as_deref();
+        let prefix = advanced && check.is_some_and(|c| c.prefix_exists);
         match job {
-            Job::Save => !self.saved,
+            Job::Save => (setup || self.screen == Screen::Settings) && !self.saved,
             Job::Trial => {
-                self.edition == Edition::Trial
+                setup
+                    && self.edition == Edition::Trial
                     && !self.game()
                     && check.is_some_and(|c| {
                         c.engine
@@ -331,13 +475,49 @@ impl Setup {
                     })
             }
             Job::Expansion => {
-                self.edition == Edition::Existing
+                ((setup && self.edition == Edition::Existing) || home)
                     && self.game()
                     && self.expansion.is_some()
                     && check.is_some_and(|c| c.engine)
             }
-            Job::Clarity => self.profile().clarity_enabled && self.game(),
+            Job::Clarity => (setup || home) && self.profile().clarity_enabled && self.game(),
+            Job::Launch(mode) => {
+                home && self.ready(matches!(mode, LaunchMode::EnglishClarity { .. }))
+            }
+            Job::Runtime(i) => {
+                advanced
+                    && RuntimeCatalog::builtin().releases.get(i).is_some()
+                    && check.is_some_and(|c| c.runtime.is_ok())
+            }
+            Job::Rollback => {
+                advanced
+                    && check.is_some_and(|c| {
+                        c.runtime
+                            .as_ref()
+                            .is_ok_and(|r| r.previous_proton_id.is_some())
+                    })
+            }
+            Job::Snapshot | Job::ClearCaches => prefix,
+            Job::Restore(i) => {
+                prefix
+                    && self.restore == Some(i)
+                    && check.is_some_and(|c| c.snapshots.as_ref().is_ok_and(|list| i < list.len()))
+            }
+            Job::Delete => self.armed && self.can_arm(),
+            Job::Preview => self.screen == Screen::Diagnostics,
+            Job::Export => self.screen == Screen::Diagnostics && self.preview.is_some(),
+            Job::Inspect => home,
         }
+    }
+
+    pub fn start(&self, job: Job) -> Option<Message> {
+        self.allowed(job).then_some(Message::Start(job))
+    }
+
+    fn disarm(&mut self) {
+        self.restore = None;
+        self.accept_loss = false;
+        self.armed = false;
     }
 
     pub fn can_finish(&self) -> bool {
@@ -345,25 +525,52 @@ impl Setup {
     }
 
     fn scan(&mut self) -> Task<Message> {
+        self.disarm();
         self.scanning = true;
         self.check = None;
-        let profile = self.profile().clone();
-        let name = self.config.active_profile.clone();
-        Task::perform(
-            worker(move || {
-                let report = run_preflight_check(
-                    &profile.prefix_dir,
-                    profile.backend,
-                    Some(name),
-                    &OsProcessRunner,
-                )?;
-                Ok(Arc::new(Check {
-                    report,
-                    engine: backend(&profile).is_ok(),
-                }))
-            }),
-            Message::Scanned,
-        )
+        self.official_only = None;
+        let setup = self.clone();
+        Task::perform(worker(move || setup.inspect(&OsProcessRunner)), |result| {
+            result.unwrap_or_else(|e| Message::Scanned(Err(e)))
+        })
+    }
+
+    fn inspect(&self, runner: &dyn ProcessRunner) -> Result<Message> {
+        let profile = self.profile();
+        let prefix = &profile.prefix_dir;
+        let runtime = RuntimeInstaller::new(owned_paths(&self.paths))
+            .state()
+            .map_err(safe_error);
+        let engine = backend(profile, runtime.as_ref().ok()).is_ok();
+        let mut report =
+            match run_preflight_check(prefix, profile.backend, Some(self.name().into()), runner) {
+                Ok(report) => report,
+                // Damaged Clarity metadata can stop preflight before it checks DQX.
+                // Independently verify the official client. Never enable maintenance here.
+                Err(error)
+                    if engine
+                        && Picker::Folder.accepts(prefix)
+                        && prefix.canonicalize().is_ok_and(|path| path == *prefix)
+                        && detect_dqx_in_prefix(prefix)?.is_some() =>
+                {
+                    let status = OfficialStatus {
+                        easy_play: prefix::detect_easy_play_data(prefix)?.is_some(),
+                        gamescope: find_in_path("gamescope", &[]).is_some(),
+                    };
+                    return Ok(Message::OfficialOnly(status, safe_error(error)));
+                }
+                Err(error) => return Err(error),
+            };
+        // Host discovery alone misses managed runtimes and profile overrides.
+        report.ready_for_japanese_play = engine && report.game.is_some();
+        report.ready_for_english_play = report.ready_for_japanese_play && report.clarity.installed;
+        Ok(Message::Scanned(Ok(Arc::new(Check {
+            report,
+            engine,
+            runtime,
+            snapshots: snapshot::list_snapshots(&self.paths, self.name()).map_err(safe_error),
+            prefix_exists: prefix.is_dir() && !prefix.is_symlink(),
+        }))))
     }
 
     fn folder(&mut self, path: PathBuf) -> Task<Message> {
@@ -372,6 +579,9 @@ impl Setup {
             profile.prefix_dir = path;
             profile.game_dir = None;
             self.expansion = None;
+            self.pack = None;
+            self.relaunch = false;
+            self.autorun = false;
         }
         self.error = None;
         self.scan()
@@ -381,7 +591,33 @@ impl Setup {
         use Message as M;
         match msg {
             M::Guide(tab) => self.guide = tab,
-            M::Scanned(result) => {
+            M::ToggleGuide => self.show_guide = !self.show_guide,
+            M::Dismiss => {
+                self.error = None;
+                self.notice = None;
+            }
+            M::Previewed(result) if self.job == Some(Job::Preview) => {
+                self.job = None;
+                match result {
+                    Ok(preview) => self.preview = Some(preview),
+                    Err(e) => self.error = Some(e.message()),
+                }
+            }
+            M::Inspected(result) if self.job == Some(Job::Inspect) => {
+                self.job = None;
+                match result {
+                    Ok(pack) => self.pack = Some(pack),
+                    Err(e) => self.error = Some(e.message()),
+                }
+            }
+            M::OfficialOnly(status, error) if self.job.is_none() => {
+                self.scanning = false;
+                self.check = None;
+                self.official_only = Some(status);
+                self.error = Some(error.message());
+            }
+            M::Scanned(result) if self.job.is_none() => {
+                self.disarm();
                 self.scanning = false;
                 match result {
                     Ok(check) => {
@@ -394,10 +630,10 @@ impl Setup {
                         }
                         self.check = Some(check);
                     }
-                    Err(e) => self.error = Some(e),
+                    Err(e) => self.error = Some(e.message()),
                 }
             }
-            M::Done(job, result) => {
+            M::Done(job, result) if self.job == Some(job) => {
                 self.job = None;
                 match result {
                     Ok(note) => {
@@ -406,18 +642,36 @@ impl Setup {
                             self.saved = true;
                         }
                     }
-                    Err(e) => self.error = Some(e),
+                    Err(e)
+                        if job == Job::Export
+                            && matches!(
+                                e.category,
+                                DiagnosticErrorCategory::Storage
+                                    | DiagnosticErrorCategory::Configuration
+                            ) =>
+                    {
+                        self.error = Some("Report could not be saved. Choose a writable folder and a regular file outside protected locations. Symbolic links are blocked.".into());
+                    }
+                    Err(e) => self.error = Some(e.message()),
                 }
-                if job != Job::Save {
+                if let Job::Launch(mode) = job {
+                    self.relaunch = mode == LaunchMode::UpdateOnly;
+                }
+                if !matches!(job, Job::Save | Job::Export) {
                     return self.scan();
                 }
             }
-            M::Picked(kind, path) => {
+            _ if self.job.is_some() => {}
+            M::Picked(kind, path) if !self.scanning => {
                 self.picking = false;
                 if let Some(path) = path {
                     if !kind.accepts(&path) {
                         self.error = Some(
                             match kind {
+                                Picker::Pack => "Choose a local .clpk language pack.",
+                                Picker::Report(_) => {
+                                    "Choose a regular report file outside protected folders."
+                                }
                                 Picker::Folder => "Choose a dedicated local game folder.",
                                 Picker::Trial => "Choose the Square Enix trial ZIP.",
                                 Picker::Expansion => {
@@ -432,16 +686,47 @@ impl Setup {
                     match kind {
                         Picker::Folder => return self.folder(path),
                         Picker::Trial => self.trial = Some(path),
-                        Picker::Expansion => self.expansion = Some(path),
+                        Picker::Expansion => {
+                            self.expansion = Some(path);
+                            if self.screen == Screen::Home {
+                                return self.update(M::Start(Job::Expansion));
+                            }
+                        }
+                        Picker::Pack if self.allowed(Job::Inspect) => {
+                            self.job = Some(Job::Inspect);
+                            self.pack = None;
+                            return Task::perform(
+                                worker(move || inspect_clpk(&path).map(Arc::new)),
+                                M::Inspected,
+                            );
+                        }
+                        Picker::Report(format)
+                            if self.allowed(Job::Export) && self.format == format =>
+                        {
+                            let preview =
+                                self.preview.clone().expect("preview required for export");
+                            self.job = Some(Job::Export);
+                            return Task::perform(
+                                worker(move || {
+                                    export_report(&preview.report, &path, format, true)?;
+                                    Ok("Report saved.")
+                                }),
+                                |result| M::Done(Job::Export, result),
+                            );
+                        }
+                        _ => {}
                     }
                 }
             }
-            _ if self.job.is_some() || self.picking => {}
+            _ if self.picking => {}
             M::Screen(next) => {
+                self.disarm();
                 self.screen = next;
+                self.notice = None;
                 if next == Screen::Wizard {
                     self.step = Step::Folder;
                 }
+                return operation::snap_to("page", scrollable::RelativeOffset::START);
             }
             M::Step(step) => {
                 self.step = step;
@@ -454,7 +739,8 @@ impl Setup {
                 self.error = None;
             }
             M::Clarity(enabled) if enabled != self.profile().clarity_enabled => {
-                self.edit().clarity_enabled = enabled
+                self.edit().clarity_enabled = enabled;
+                self.autorun = false;
             }
             M::Provider(kind)
                 if self.profile().clarity_enabled
@@ -463,20 +749,74 @@ impl Setup {
                 self.edit().translation_provider = kind
             }
             _ if self.scanning => {}
+            M::AcceptLoss
+                if self.screen == Screen::Uninstall
+                    && self.managed()
+                    && self
+                        .check
+                        .as_ref()
+                        .is_some_and(|c| c.report.easy_play.is_some()) =>
+            {
+                self.accept_loss = !self.accept_loss;
+                self.armed = false;
+            }
+            M::ArmDelete if self.can_arm() => self.armed = !self.armed,
+            M::ArmRestore(index) if self.screen == Screen::Settings && self.advanced => {
+                self.restore = index
+            }
+            M::Format(format) => {
+                self.format = format;
+                self.notice = None;
+            }
+            M::Autorun => self.autorun = !self.autorun,
+            M::Advanced => {
+                self.advanced = !self.advanced;
+                self.restore = None;
+            }
+            M::Backend(kind) if kind != self.profile().backend => {
+                self.edit().backend = kind;
+                return self.scan();
+            }
+            M::ManagedProton => {
+                self.edit().proton_path = None;
+                return self.scan();
+            }
+            M::Gamescope => self.edit().use_gamescope = !self.profile().use_gamescope,
+            M::Xalia => self.edit().disable_xalia = !self.profile().disable_xalia,
+            M::ProtonLog => self.edit().enable_proton_log = !self.profile().enable_proton_log,
+            M::WineD3d => self.use_wined3d = !self.use_wined3d,
+            M::Dxvk(value) => self.edit().dxvk_device_filter = (!value.is_empty()).then_some(value),
+            M::Prime(value) => self.edit().dri_prime = (!value.is_empty()).then_some(value),
             M::Scan => {
                 self.error = None;
                 return self.scan();
             }
             M::Browse(kind) => {
+                self.notice = None;
                 self.picking = true;
                 return Task::perform(kind.pick(), move |path| M::Picked(kind, path));
             }
             M::DefaultFolder => return self.folder(self.default_folder.clone()),
+            M::Start(Job::Inspect | Job::Export) => {}
             M::Start(job) if self.allowed(job) => {
+                let setup = self.clone();
+                self.disarm();
                 self.job = Some(job);
                 self.notice = None;
                 self.error = None;
-                let setup = self.clone();
+                if job != Job::Save {
+                    self.preview = None;
+                }
+                if job == Job::Preview {
+                    return Task::perform(
+                        worker(move || {
+                            let state = RuntimeInstaller::new(owned_paths(&setup.paths)).state()?;
+                            Preview::collect(setup.profile(), &state, &OsProcessRunner)
+                                .map(Arc::new)
+                        }),
+                        M::Previewed,
+                    );
+                }
                 return Task::perform(worker(move || setup.run(job)), move |result| {
                     M::Done(job, result)
                 });
@@ -492,20 +832,113 @@ impl Setup {
     fn run(&self, job: Job) -> Result<&'static str> {
         let profile = self.profile();
         let prefix = &profile.prefix_dir;
+        let installer = || RuntimeInstaller::new(owned_paths(&self.paths));
+        let engine = || match profile.backend {
+            BackendKind::SystemWine => backend(profile, None),
+            BackendKind::UmuProton => backend(profile, Some(&installer().state()?)),
+        };
         match job {
+            Job::Preview | Job::Export | Job::Inspect => {
+                Err(CoreError::InvalidLaunch("missing selection"))
+            }
+            Job::Launch(mode) => {
+                let mut options = SessionLaunchOptions {
+                    dxvk_device_filter: profile.dxvk_device_filter.clone(),
+                    dri_prime: profile.dri_prime.clone(),
+                    use_gamescope: profile.use_gamescope,
+                    enable_proton_log: profile.enable_proton_log,
+                    disable_xalia: profile.disable_xalia,
+                    use_wined3d: self.use_wined3d,
+                    ..Default::default()
+                };
+                if profile.enable_proton_log && profile.backend == BackendKind::UmuProton {
+                    let dir = self.paths.logs_dir();
+                    std::fs::create_dir_all(&dir)?;
+                    options.proton_log_dir = Some(dir);
+                }
+                let summary = GameSessionSupervisor::new().run_session(
+                    engine()?.as_ref(),
+                    &SessionProcessRunner,
+                    prefix,
+                    mode,
+                    &options,
+                    |_, _| false,
+                )?;
+                if summary.last_exit_code != Some(0) {
+                    return Err(CoreError::SessionFailed {
+                        status: summary.last_exit_code,
+                    });
+                }
+                Ok("Session finished.")
+            }
+            Job::Runtime(index) => {
+                let catalog = RuntimeCatalog::builtin();
+                let release = catalog
+                    .releases
+                    .get(index)
+                    .ok_or_else(|| CoreError::InvalidRuntime("unknown release".into()))?;
+                let installer = installer();
+                if installer.state()?.installed.contains_key(&release.id) {
+                    installer.activate(&release.id)?;
+                } else {
+                    tokio::runtime::Handle::current().block_on(installer.install(release))?;
+                }
+                Ok("Managed release activated.")
+            }
+            Job::Rollback => {
+                installer().rollback()?;
+                Ok("Previous Proton activated. Restore its metadata snapshot if needed.")
+            }
+            Job::Snapshot | Job::Restore(_) | Job::ClearCaches => {
+                if !self.allowed(job) || !prefix.is_dir() || prefix.is_symlink() {
+                    return Err(CoreError::InvalidPath(prefix.clone()));
+                }
+                let lock = PrefixLock::acquire(prefix)?;
+                if job == Job::ClearCaches {
+                    prefix::clear_runtime_caches(prefix, &lock)?;
+                    return Ok("Runtime caches cleared.");
+                }
+                if let Job::Restore(i) = job {
+                    let meta = self
+                        .check
+                        .as_ref()
+                        .and_then(|c| c.snapshots.as_ref().ok())
+                        .and_then(|list| list.get(i))
+                        .ok_or(CoreError::InvalidSnapshot("unconfirmed snapshot"))?;
+                    snapshot::restore_snapshot(&self.paths, self.name(), prefix, &lock, &meta.id)?;
+                    return Ok("Metadata restored.");
+                }
+                let runtime =
+                    if profile.backend == BackendKind::UmuProton && profile.proton_path.is_none() {
+                        installer().state()?.active_proton_id
+                    } else {
+                        None
+                    };
+                snapshot::create_snapshot(&self.paths, self.name(), prefix, &lock, runtime)?;
+                Ok("Metadata snapshot saved. Game files and saves are excluded.")
+            }
+            Job::Delete => {
+                if !self.allowed(job) {
+                    return Err(CoreError::InvalidPath(prefix.clone()));
+                }
+                // Without an explicit acknowledgement, the core checks again under its lock.
+                PrefixManager::new(owned_paths(&self.paths))
+                    .safe_delete_prefix(self.name(), self.accept_loss)?;
+                Ok("Managed game folder removed.")
+            }
             Job::Save => {
-                self.config.save_atomic(&self.config_file)?;
+                self.config.save_atomic(&self.paths.config_file())?;
                 Ok("Configuration saved.")
             }
             Job::Clarity => {
-                let manager = ClarityManager::new(AppPaths::resolve()?);
+                let manager = ClarityManager::new(owned_paths(&self.paths));
                 tokio::runtime::Handle::current()
                     .block_on(manager.install_or_update(prefix, None, None))?;
                 Ok("DQXClarity installed. Choose your provider in DQXClarity.")
             }
             Job::Trial | Job::Expansion => {
-                let backend = backend(profile)?;
-                let coordinator = InstallCoordinator::new(AppPaths::resolve()?);
+                let backend = engine()?;
+                let coordinator = InstallCoordinator::new(owned_paths(&self.paths));
                 let options = InstallLaunchOptions {
                     dxvk_device_filter: profile.dxvk_device_filter.clone(),
                     dri_prime: profile.dri_prime.clone(),
@@ -544,7 +977,10 @@ impl Setup {
     }
 }
 
-fn backend(profile: &ProfileConfig) -> Result<Box<dyn CompatibilityBackend>> {
+fn backend(
+    profile: &ProfileConfig,
+    state: Option<&RuntimeState>,
+) -> Result<Box<dyn CompatibilityBackend>> {
     let unavailable = || CoreError::InvalidRuntime("compatibility engine unavailable".into());
     let valid = |file: &Path| file.is_absolute() && file.is_file();
     match profile.backend {
@@ -561,7 +997,7 @@ fn backend(profile: &ProfileConfig) -> Result<Box<dyn CompatibilityBackend>> {
             Ok(Box::new(wine))
         }
         BackendKind::UmuProton => {
-            let state = RuntimeInstaller::new(AppPaths::resolve()?).state()?;
+            let state = state.ok_or_else(unavailable)?;
             let root = |id: &str| {
                 state
                     .installed
@@ -569,13 +1005,13 @@ fn backend(profile: &ProfileConfig) -> Result<Box<dyn CompatibilityBackend>> {
                     .map(|r| &r.root)
                     .ok_or_else(unavailable)
             };
-            let umu_run = match state.active_umu_id {
-                Some(id) => root(&id)?.join("umu-run"),
+            let umu_run = match &state.active_umu_id {
+                Some(id) => root(id)?.join("umu-run"),
                 None => find_in_path("umu-run", &[]).ok_or_else(unavailable)?,
             };
-            let proton_path = match (&profile.proton_path, state.active_proton_id) {
+            let proton_path = match (&profile.proton_path, &state.active_proton_id) {
                 (Some(path), _) => path.clone(),
-                (None, Some(id)) => root(&id)?.clone(),
+                (None, Some(id)) => root(id)?.clone(),
                 (None, None) => {
                     discover_proton_installations(&[])
                         .into_iter()
@@ -600,7 +1036,7 @@ mod tests {
     use super::*;
     use dqxpenguin_core::{
         paths::default_dqx_dir,
-        runtime::{ProcessOutput, ProcessRunner, SpawnSpec},
+        runtime::{ProcessOutput, SpawnSpec},
     };
     use std::fs;
     use tempfile::{TempDir, tempdir};
@@ -622,19 +1058,22 @@ mod tests {
     }
 
     // No process launches, network requests or live prefix access.
-    fn fake_check(setup: &Setup) -> Arc<Check> {
-        struct NoProcesses;
-        impl ProcessRunner for NoProcesses {
-            fn run(&self, _: &SpawnSpec) -> Result<ProcessOutput> {
-                Ok(ProcessOutput::default())
-            }
+    struct NoProcesses;
+    impl ProcessRunner for NoProcesses {
+        fn run(&self, _: &SpawnSpec) -> Result<ProcessOutput> {
+            Ok(ProcessOutput::default())
         }
+    }
+    fn fake_check(setup: &Setup) -> Arc<Check> {
         let profile = setup.profile();
         let report =
             run_preflight_check(&profile.prefix_dir, profile.backend, None, &NoProcesses).unwrap();
         Arc::new(Check {
             report,
             engine: true,
+            runtime: Ok(RuntimeState::default()),
+            snapshots: Ok(vec![]),
+            prefix_exists: profile.prefix_dir.is_dir(),
         })
     }
 
@@ -756,7 +1195,7 @@ mod tests {
     #[test]
     fn errors_never_display_raw_payloads() {
         let error = CoreError::InvalidInstaller("/tmp/synthetic-secret.exe".into());
-        assert_eq!(safe_error(error), "Installer unavailable");
+        assert_eq!(safe_error(error).title, "Installer unavailable");
     }
 
     #[cfg(feature = "tiny-skia")]
@@ -794,6 +1233,301 @@ mod tests {
                 let footer = body.children().last().unwrap().bounds();
                 assert!(footer.height >= 35. && footer.y + footer.height <= size.height);
                 assert!(body.children()[1].size().height > 250.);
+            }
+        }
+    }
+
+    #[test]
+    fn uninstall_requires_fresh_consent_and_checks_again_under_lock() {
+        let (_tmp, _, mut s) = fixture();
+        let prefix = s.profile().prefix_dir.clone();
+        game_files(&prefix);
+        s.screen = Screen::Uninstall;
+        s.check = Some(fake_check(&s));
+        assert!(!s.allowed(Job::Delete));
+        let _ = s.update(Message::ArmDelete);
+        assert!(s.allowed(Job::Delete));
+
+        let saves = prefix.join("drive_c/users/player/Documents/My Games/DRAGON QUEST X");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("save"), b"local").unwrap();
+        assert!(matches!(
+            s.run(Job::Delete),
+            Err(CoreError::EasyPlayDataPresent { .. })
+        ));
+        let _ = s.update(Message::Scan);
+        let _ = s.update(Message::Scanned(Ok(fake_check(&s))));
+        let _ = s.update(Message::ArmDelete);
+        assert!(!s.armed && !s.allowed(Job::Delete));
+        assert!(s.run(Job::Delete).is_err());
+        let _ = s.update(Message::AcceptLoss);
+        assert!(!s.allowed(Job::Delete));
+        let _ = s.update(Message::ArmDelete);
+        assert!(s.allowed(Job::Delete));
+        let _ = s.update(Message::AcceptLoss);
+        assert!(!s.armed && !s.allowed(Job::Delete));
+        let _ = s.update(Message::AcceptLoss);
+        let _ = s.update(Message::ArmDelete);
+        let _ = s.update(Message::Screen(Screen::Home));
+        assert!(!s.armed && !s.accept_loss);
+        assert!(saves.is_dir());
+        let _ = s.update(Message::Screen(Screen::Uninstall));
+        let _ = s.update(Message::AcceptLoss);
+        let _ = s.update(Message::ArmDelete);
+        let result = s.run(Job::Delete).unwrap();
+        assert!(!prefix.exists());
+        let _ = s.update(Message::Start(Job::Delete));
+        let _ = s.update(Message::Done(Job::Delete, Ok(result)));
+        assert!(s.scanning && !s.armed && !s.accept_loss);
+    }
+
+    #[test]
+    fn uninstall_never_redirects_an_external_profile_to_the_managed_folder() {
+        let (tmp, _, mut s) = fixture();
+        game_files(&s.default_folder);
+        let external = tmp.path().join("external");
+        game_files(&external);
+        s.edit().prefix_dir = external.clone();
+        s.screen = Screen::Uninstall;
+        s.check = Some(fake_check(&s));
+        let _ = s.update(Message::ArmDelete);
+        assert!(!s.armed);
+        s.armed = true;
+        s.accept_loss = true;
+        assert!(!s.allowed(Job::Delete));
+        assert!(s.run(Job::Delete).is_err());
+        assert!(external.exists() && s.default_folder.exists());
+    }
+
+    #[test]
+    fn damaged_clarity_metadata_does_not_block_the_official_client() {
+        let (tmp, _, mut s) = fixture();
+        let wine = tmp.path().join("wine");
+        fs::write(&wine, []).unwrap();
+        s.edit().backend = BackendKind::SystemWine;
+        s.edit().wine_path = Some(wine);
+        s.edit().clarity_enabled = true;
+        s.screen = Screen::Home;
+        let prefix = &s.profile().prefix_dir;
+        game_files(prefix);
+        let clarity = dqxpenguin_core::paths::isolated_clarity_dir(prefix);
+        fs::create_dir_all(&clarity).unwrap();
+        fs::write(clarity.join("version.update"), [b'x'; 65]).unwrap();
+        let _ = s.update(s.inspect(&NoProcesses).unwrap());
+        assert!(s.error.is_some() && s.check.is_none());
+        assert!(s.allowed(Job::Launch(LaunchMode::JapaneseBase)));
+        assert!(!s.allowed(Job::Launch(LaunchMode::EnglishClarity { autorun: false })));
+        assert!(!s.allowed(Job::Clarity));
+        let _ = s.update(Message::Screen(Screen::Uninstall));
+        assert!(!s.can_arm());
+    }
+
+    #[test]
+    fn home_launch_modes_require_readiness_and_lock_other_actions() {
+        let (_tmp, _, mut s) = fixture();
+        let jp = Job::Launch(LaunchMode::JapaneseBase);
+        let en = Job::Launch(LaunchMode::EnglishClarity { autorun: true });
+        let update = Job::Launch(LaunchMode::UpdateOnly);
+        s.screen = Screen::Home;
+        assert!(!s.allowed(jp) && !s.allowed(en));
+        game_files(&s.profile().prefix_dir);
+        let mut check = fake_check(&s);
+        let report = &mut Arc::get_mut(&mut check).unwrap().report;
+        report.ready_for_japanese_play = true;
+        report.ready_for_english_play = false;
+        s.check = Some(check);
+        let _ = s.update(Message::Clarity(true));
+        assert!(s.allowed(jp) && !s.allowed(en));
+        let report = &mut Arc::get_mut(s.check.as_mut().unwrap()).unwrap().report;
+        report.clarity.installed = true;
+        report.ready_for_english_play = true;
+        assert!(s.allowed(en));
+        let _ = s.update(Message::Clarity(false));
+        assert!(!s.allowed(en) && s.allowed(jp));
+        let _ = s.update(Message::Clarity(true));
+        let _ = s.update(Message::Start(update));
+        for job in [
+            jp,
+            en,
+            update,
+            Job::Launch(LaunchMode::ConfigUtility),
+            Job::Clarity,
+        ] {
+            assert!(!s.allowed(job));
+        }
+        let _ = s.update(Message::Screen(Screen::Uninstall));
+        assert_eq!(s.screen, Screen::Home);
+        let _ = s.update(Message::Done(update, Ok("Finished")));
+        assert!(s.scanning && s.relaunch);
+    }
+
+    #[test]
+    fn provider_graphics_and_backend_edits_only_persist_on_save() {
+        let (_tmp, paths, mut s) = fixture();
+        s.screen = Screen::Settings;
+        for change in [
+            Message::Clarity(true),
+            Message::Provider(TranslationProviderKind::Ollama),
+            Message::Gamescope,
+            Message::Xalia,
+            Message::ProtonLog,
+            Message::Dxvk("9070".into()),
+            Message::Prime("1".into()),
+            Message::Backend(BackendKind::SystemWine),
+        ] {
+            s.saved = true;
+            let _ = s.update(change);
+            assert!(!s.saved);
+        }
+        let _ = s.update(Message::Scanned(Ok(fake_check(&s))));
+        let _ = s.update(Message::WineD3d);
+        assert!(s.use_wined3d && s.allowed(Job::Save));
+        assert!(!paths.config_file().exists());
+        s.run(Job::Save).unwrap();
+        let saved = Setup::load(&paths).unwrap();
+        let p = saved.profile();
+        assert_eq!(p.backend, BackendKind::SystemWine);
+        assert_eq!(p.translation_provider, TranslationProviderKind::Ollama);
+        assert!(p.clarity_enabled && p.disable_xalia && p.enable_proton_log && p.use_gamescope);
+        assert_eq!(p.dxvk_device_filter.as_deref(), Some("9070"));
+        assert_eq!(p.dri_prime.as_deref(), Some("1"));
+        assert!(!saved.use_wined3d);
+        assert!(!paths.config_file().with_extension("toml.tmp").exists());
+        let _ = s.update(Message::Dxvk(String::new()));
+        let _ = s.update(Message::Prime(String::new()));
+        assert!(s.profile().dxvk_device_filter.is_none() && s.profile().dri_prime.is_none());
+    }
+
+    #[test]
+    fn preview_is_read_only_and_matches_each_export_byte_for_byte() {
+        let (tmp, paths, mut s) = fixture();
+        s.edit().prefix_dir = tmp.path().join("synthetic-private-host");
+        s.screen = Screen::Diagnostics;
+        assert!(!s.allowed(Job::Export));
+        let _ = s.update(Message::Start(Job::Preview));
+        assert!(s.busy() && !s.allowed(Job::Export));
+        let preview =
+            Preview::collect(s.profile(), &RuntimeState::default(), &NoProcesses).unwrap();
+        let _ = s.update(Message::Previewed(Ok(Arc::new(preview))));
+        assert!(s.allowed(Job::Export));
+        for format in [DiagnosticExportFormat::Text, DiagnosticExportFormat::Json] {
+            let _ = s.update(Message::Format(format));
+            assert_eq!(s.format, format);
+            let content = s.preview.as_ref().unwrap().contents(s.format);
+            assert_eq!(
+                content.starts_with('{'),
+                format == DiagnosticExportFormat::Json
+            );
+            assert!(!content.contains("synthetic-private-host"));
+            assert!(!content.contains(tmp.path().to_str().unwrap()));
+            assert!(!s.profile().prefix_dir.exists() && !paths.config_dir.exists());
+            assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+        }
+        let preview = s.preview.as_ref().unwrap();
+        let file = tmp.path().join("report");
+        for format in [DiagnosticExportFormat::Text, DiagnosticExportFormat::Json] {
+            export_report(&preview.report, &file, format, true).unwrap();
+            assert_eq!(
+                fs::read(&file).unwrap(),
+                preview.contents(format).as_bytes()
+            );
+        }
+        assert!(!Picker::Report(s.format).accepts(&tmp.path().join("dqxclarity/cache/report")));
+        assert!(!Picker::Pack.accepts(&tmp.path().join("dqxclarity/cache/test.clpk")));
+        let _ = s.update(Message::Gamescope);
+        assert!(s.preview.is_none() && !s.allowed(Job::Export));
+    }
+
+    #[test]
+    fn metadata_restore_needs_confirmation_and_cache_cleanup_honors_the_lock() {
+        let (_tmp, paths, mut s) = fixture();
+        s.screen = Screen::Settings;
+        s.advanced = true;
+        let prefix = s.profile().prefix_dir.clone();
+        let cache = prefix.join("drive_c/users/player/AppData/Local/dxvk");
+        fs::create_dir_all(&cache).unwrap();
+        let registry = prefix.join("system.reg");
+        fs::write(&registry, b"original").unwrap();
+        s.check = Some(fake_check(&s));
+        s.run(Job::Snapshot).unwrap();
+        fs::write(&registry, b"changed").unwrap();
+        let mut check = fake_check(&s);
+        Arc::get_mut(&mut check).unwrap().snapshots =
+            Ok(snapshot::list_snapshots(&paths, s.name()).unwrap());
+        s.check = Some(check);
+        assert!(!s.allowed(Job::Restore(0)));
+        let _ = s.update(Message::ArmRestore(Some(0)));
+        assert!(s.allowed(Job::Restore(0)) && !s.allowed(Job::Restore(1)));
+        s.run(Job::Restore(0)).unwrap();
+        assert_eq!(fs::read(&registry).unwrap(), b"original");
+        let lock = PrefixLock::acquire(&prefix).unwrap();
+        assert!(matches!(
+            s.run(Job::ClearCaches),
+            Err(CoreError::PrefixLocked { .. })
+        ));
+        assert!(cache.exists());
+        drop(lock);
+        s.run(Job::ClearCaches).unwrap();
+        assert!(!cache.exists() && registry.exists());
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    #[test]
+    fn all_screens_keep_navigation_and_a_scrollable_body_at_both_sizes() {
+        use iced::{
+            Font, Size,
+            advanced::{layout::Limits, widget::Tree},
+        };
+        let (_tmp, _, mut s) = fixture();
+        game_files(&s.profile().prefix_dir);
+        s.edit().clarity_enabled = true;
+        s.advanced = true;
+        s.show_guide = true;
+        s.check = Some(fake_check(&s));
+        s.preview = Some(Arc::new(
+            Preview::collect(s.profile(), &RuntimeState::default(), &NoProcesses).unwrap(),
+        ));
+        let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 16.into());
+        #[cfg(feature = "wgpu")]
+        let renderer = iced::Renderer::Secondary(renderer);
+        for size in [Size::new(960., 640.), Size::new(1280., 800.)] {
+            for screen in [
+                Screen::Wizard,
+                Screen::Home,
+                Screen::Settings,
+                Screen::Diagnostics,
+                Screen::Uninstall,
+            ] {
+                s.screen = screen;
+                let app = App::Ready(Box::new(s.clone()));
+                let mut view = app.view();
+                let mut tree = Tree::new(view.as_widget());
+                let layout = view.as_widget_mut().layout(
+                    &mut tree,
+                    &renderer,
+                    &Limits::new(Size::ZERO, size),
+                );
+                assert_eq!(layout.size(), size);
+                let [rail, page] = layout.children() else {
+                    panic!("missing navigation")
+                };
+                assert!(rail.size().width >= 200. && rail.size().height == size.height);
+                assert!(page.bounds().x + page.size().width <= size.width);
+                let scroll = &page.children()[1];
+                assert!(
+                    scroll.size().height > 350. && scroll.size().width > 550.,
+                    "{screen:?}"
+                );
+                assert!(scroll.bounds().y + scroll.size().height <= size.height);
+                if matches!(
+                    screen,
+                    Screen::Settings | Screen::Home | Screen::Diagnostics
+                ) {
+                    assert!(
+                        scroll.children()[0].size().height > scroll.size().height,
+                        "{screen:?}"
+                    );
+                }
             }
         }
     }

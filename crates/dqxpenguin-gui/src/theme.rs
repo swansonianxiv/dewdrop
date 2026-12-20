@@ -1,9 +1,12 @@
 //! Astoltia Dusk
 use crate::app::Message;
 use iced::{
-    Border, Color, Element, Fill, Font, Theme, color, font,
+    Border, Center, Color, Element, Fill, Font, Theme, color, font,
     theme::Palette,
-    widget::{Button, Container, Text, button, container, row, svg, text},
+    widget::{
+        Button, Container, Text, TextInput, button, column, container, row, space, svg, text,
+        text_input,
+    },
 };
 
 pub const CANVAS: Color = color!(0x131A26);
@@ -87,6 +90,34 @@ pub fn badge(label: &str, accent: Color) -> Container<'_, Message> {
     .padding([4, 9])
 }
 
+fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let active = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let disabled = status == button::Status::Disabled;
+        button::Style {
+            text_color: if disabled && !selected { MUTED } else { IVORY },
+            background: Some(
+                if selected {
+                    BLUE.scale_alpha(0.17)
+                } else if active {
+                    LINE
+                } else {
+                    CARD
+                }
+                .into(),
+            ),
+            border: edge(if active {
+                GOLD
+            } else if selected {
+                BLUE
+            } else {
+                LINE
+            }),
+            ..Default::default()
+        }
+    }
+}
+
 pub fn choice<'a>(
     content: impl Into<Element<'a, Message>>,
     selected: bool,
@@ -96,30 +127,118 @@ pub fn choice<'a>(
         .padding(13)
         .width(Fill)
         .on_press(msg)
-        .style(move |_, status| {
-            let active = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        .style(tile(selected))
+}
+
+/// Compact selectable chip, for quick picks such as providers or graphics cards.
+pub fn chip<'a>(
+    label: impl Into<std::borrow::Cow<'a, str>>,
+    selected: bool,
+    msg: Option<Message>,
+) -> Button<'a, Message> {
+    button(heading(label, 14))
+        .padding([7, 12])
+        .on_press_maybe(msg)
+        .style(tile(selected))
+}
+
+/// A labelled on/off row. `msg` should request the opposite state.
+pub fn switch<'a>(
+    label: &'a str,
+    detail: impl Into<std::borrow::Cow<'a, str>>,
+    on: bool,
+    msg: Option<Message>,
+) -> Button<'a, Message> {
+    let state = badge(
+        if on { "On" } else { "Off" },
+        if on { GREEN } else { SUBTLE },
+    );
+    button(
+        row![
+            column![
+                heading(label, 16),
+                text(detail.into()).size(14).color(MUTED)
+            ]
+            .spacing(4)
+            .width(Fill),
+            state
+        ]
+        .spacing(12)
+        .align_y(Center),
+    )
+    .padding(12)
+    .width(Fill)
+    .on_press_maybe(msg)
+    .style(tile(on))
+}
+
+/// Destructive action. Always pair it with an explicit confirmation step.
+pub fn danger(label: &str, message: Option<Message>) -> Button<'_, Message> {
+    button(heading(label, 15))
+        .on_press_maybe(message)
+        .padding([11, 16])
+        .style(|_, status| {
+            use button::Status::*;
+            let (bg, fg, line) = match status {
+                Disabled => (INSET, SUBTLE, LINE),
+                Hovered => (color!(0xE35D5D), CANVAS, GOLD),
+                Pressed => (LINE, IVORY, GOLD),
+                Active => (RED, IVORY, RED),
+            };
             button::Style {
-                text_color: IVORY,
-                background: Some(
-                    if selected {
-                        BLUE.scale_alpha(0.17)
-                    } else if active {
-                        LINE
-                    } else {
-                        CARD
-                    }
-                    .into(),
-                ),
-                border: edge(if active {
-                    GOLD
-                } else if selected {
-                    BLUE
-                } else {
-                    LINE
-                }),
+                background: Some(bg.into()),
+                text_color: fg,
+                border: edge(line),
                 ..Default::default()
             }
         })
+}
+
+pub fn field<'a>(
+    placeholder: &str,
+    value: &str,
+    on_input: Option<fn(String) -> Message>,
+) -> TextInput<'a, Message> {
+    text_input(placeholder, value)
+        .on_input_maybe(on_input)
+        .padding([9, 12])
+        .size(15)
+        .style(|_, status| {
+            use text_input::Status::*;
+            let line = match status {
+                Focused { .. } => BLUE,
+                Hovered => GOLD,
+                Active | Disabled => LINE,
+            };
+            text_input::Style {
+                background: INSET.into(),
+                border: edge(line),
+                icon: MUTED,
+                placeholder: SUBTLE,
+                value: if status == Disabled { MUTED } else { IVORY },
+                selection: BLUE.scale_alpha(0.4),
+            }
+        })
+}
+
+pub fn divider<'a>() -> Container<'a, Message> {
+    container(space())
+        .width(Fill)
+        .height(1)
+        .style(|_| container::Style {
+            background: Some(LINE.into()),
+            ..Default::default()
+        })
+}
+
+/// Tinted callout used for warnings, confirmations and banners.
+pub fn callout<'a>(
+    content: impl Into<Element<'a, Message>>,
+    accent: Color,
+) -> Container<'a, Message> {
+    panel(content, accent.scale_alpha(0.12), accent)
+        .padding(16)
+        .width(Fill)
 }
 
 pub fn action(label: &str, message: Option<Message>, primary: bool) -> Button<'_, Message> {

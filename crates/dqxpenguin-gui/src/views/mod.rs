@@ -1,3 +1,8 @@
+pub mod diagnostics;
+pub mod errors;
+mod home;
+mod settings;
+mod uninstall;
 pub mod wizard;
 
 use crate::{
@@ -40,74 +45,80 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
         (Diagnostics, "Diagnostics"),
         (Uninstall, "Uninstall"),
     ] {
-        rail = rail.push(choice(
-            heading(label, 16),
-            setup.screen == screen,
-            Message::Screen(screen),
+        rail = rail.push(
+            choice(
+                heading(label, 16),
+                setup.screen == screen,
+                Message::Screen(screen),
+            )
+            .on_press_maybe(
+                (setup.job.is_none() && !setup.picking).then_some(Message::Screen(screen)),
+            ),
+        );
+    }
+    let rail = rail.push(space().height(Fill)).push(
+        action(
+            "Open Setup",
+            (setup.job.is_none() && !setup.picking).then_some(Message::Screen(Wizard)),
+            true,
+        )
+        .width(Fill),
+    );
+    let (title, content) = match setup.screen {
+        Home => ("Dragon Quest X Online", home::view(setup)),
+        Settings => ("Settings", settings::view(setup)),
+        Diagnostics => ("Diagnostics", diagnostics::view(setup)),
+        Uninstall => ("Uninstall", uninstall::view(setup)),
+        Wizard => unreachable!(),
+    };
+    let mut top = row![heading(title, 29).width(Fill)]
+        .spacing(12)
+        .align_y(iced::Center);
+    if !setup.saved {
+        top = top.push(badge("Unsaved changes", AMBER));
+    }
+    if setup.screen == Settings {
+        top = top.push(action(
+            "Save Settings",
+            setup.start(crate::app::Job::Save),
+            true,
         ));
     }
-    let rail = rail
-        .push(space().height(Fill))
-        .push(action("Open Setup", Some(Message::Screen(Wizard)), true).width(Fill));
-    row![
-        panel(rail, INSET, LINE).width(250).height(Fill).padding(22),
-        scrollable(summary(setup)).height(Fill).width(Fill)
-    ]
-    .into()
-}
-
-fn summary(setup: &Setup) -> Element<'_, Message> {
-    let (title, description) = match setup.screen {
-        Screen::Home => (
-            "Dragon Quest X Online",
-            "Open Setup to review your game files or install an expansion.",
-        ),
-        Screen::Settings => (
-            "Settings",
-            "Open Setup to change the game folder or translation preferences.",
-        ),
-        Screen::Diagnostics => (
-            "Diagnostics",
-            "Use System Check in setup to review compatibility and disk space.",
-        ),
-        Screen::Uninstall => (
-            "Uninstall",
-            "Removing this folder permanently erases unregistered Easy Play characters. Removal is unavailable here.",
-        ),
-        Screen::Wizard => unreachable!(),
-    };
-    let status = if setup.scanning {
-        "Checking game files…"
-    } else if setup.game() {
-        "Game files detected"
+    let mut page = column![top].spacing(16).padding([24, 28]).width(Fill);
+    let status = if let Some(job) = setup.job {
+        Some(job.activity())
+    } else if setup.scanning {
+        Some("Refreshing status…")
+    } else if setup.picking {
+        Some("Waiting for selection…")
     } else {
-        "Game files not confirmed"
+        setup.notice
     };
-    let mode = if setup.profile().clarity_enabled {
-        "English translation selected"
-    } else {
-        "Japanese only"
-    };
-    let mut body = column![
-        heading(title, 32),
-        text(description).color(if setup.screen == Screen::Uninstall {
-            AMBER
-        } else {
-            MUTED
-        }),
-        card(
-            column![
-                heading(status, 18),
-                text(setup.profile().prefix_dir.display().to_string()).color(MUTED),
-                text(mode)
+    if let Some(info) = status {
+        page = page.push(text(info).color(GOLD));
+    }
+    if let Some(error) = &setup.error {
+        page = page.push(callout(
+            row![
+                text(error).width(Fill),
+                chip("Dismiss", false, Some(Message::Dismiss))
             ]
-            .spacing(12)
+            .spacing(10)
+            .align_y(iced::Center),
+            RED,
+        ));
+    }
+    row![
+        panel(rail, INSET, LINE).width(236).height(Fill).padding(20),
+        page.push(
+            scrollable(
+                iced::widget::container(content)
+                    .width(Fill)
+                    .padding(iced::Padding::default().right(16))
+            )
+            .id("page")
+            .height(Fill)
         )
     ]
-    .padding(36)
-    .spacing(24);
-    if let Some(error) = &setup.error {
-        body = body.push(text(error).color(AMBER));
-    }
-    body.into()
+    .into()
 }
