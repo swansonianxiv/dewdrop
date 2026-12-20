@@ -24,15 +24,32 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             idle.then_some(Message::Browse(Picker::Folder)),
             false
         ),
-        divider(),
-        switch(
-            "English translation",
-            CLARITY_WARNING,
-            p.clarity_enabled,
-            idle.then_some(Message::Clarity(!p.clarity_enabled))
-        ),
     ]
     .spacing(12);
+    if let Some(check) = &s.check {
+        let others: Vec<_> = check
+            .discovered
+            .iter()
+            .filter(|d| d.prefix_dir != p.prefix_dir)
+            .collect();
+        if !others.is_empty() {
+            let mut chips = row![].spacing(7);
+            for item in others {
+                chips = chips.push(chip(
+                    format!("Use detected: {}", item.prefix_dir.display()),
+                    false,
+                    idle.then_some(Message::SelectDiscovered(item.prefix_dir.clone())),
+                ));
+            }
+            general = general.push(chips.wrap());
+        }
+    }
+    general = general.push(divider()).push(switch(
+        "English translation",
+        CLARITY_WARNING,
+        p.clarity_enabled,
+        idle.then_some(Message::Clarity(!p.clarity_enabled)),
+    ));
     if p.clarity_enabled {
         let mut choices = row![].spacing(7);
         for provider in all_translation_providers() {

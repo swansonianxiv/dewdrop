@@ -14,7 +14,10 @@ use dqxpenguin_core::{
     clarity::{ClarityManager, ClpkInspection, inspect_clpk},
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind},
     diagnostics::{DiagnosticErrorCategory, DiagnosticExportFormat, export_report},
-    game::{InstallCoordinator, InstallLaunchOptions, detect_dqx_in_prefix},
+    game::{
+        DiscoveredInstall, InstallCoordinator, InstallLaunchOptions, PrefixSelection,
+        detect_dqx_in_prefix, discover_existing_installations, resolve_prefix_selection,
+    },
     host_env::find_in_path,
     lock::PrefixLock,
     paths::AppPaths,
@@ -208,6 +211,7 @@ pub enum Message {
     Inspected(Outcome<Arc<ClpkInspection>>),
     Browse(Picker),
     Picked(Picker, Option<PathBuf>),
+    SelectDiscovered(PathBuf),
     DefaultFolder,
     Edition(Edition),
     AutomaticDownload,
@@ -233,6 +237,7 @@ pub struct Check {
     pub engine: bool,
     pub runtime: Outcome<RuntimeState>,
     pub snapshots: Outcome<Vec<PrefixSnapshotMeta>>,
+    pub discovered: Vec<DiscoveredInstall>,
     pub prefix_exists: bool,
 }
 
@@ -262,6 +267,8 @@ pub struct Setup {
     pub guide: Guide,
     pub check: Option<Arc<Check>>,
     pub official_only: Option<OfficialStatus>,
+    pub standalone_hint: Option<PathBuf>,
+    pub picked_matches: Vec<DiscoveredInstall>,
     pub scanning: bool,
     pub picking: bool,
     pub job: Option<Job>,
@@ -389,6 +396,8 @@ impl Setup {
             guide: Guide::Installer,
             check: None,
             official_only: None,
+            standalone_hint: None,
+            picked_matches: Vec::new(),
             scanning: false,
             picking: false,
             job: None,
@@ -569,11 +578,12 @@ impl Setup {
             engine,
             runtime,
             snapshots: snapshot::list_snapshots(&self.paths, self.name()).map_err(safe_error),
+            discovered: discover_existing_installations(&self.paths),
             prefix_exists: prefix.is_dir() && !prefix.is_symlink(),
         }))))
     }
 
-    fn folder(&mut self, path: PathBuf) -> Task<Message> {
+    fn set_prefix_path(&mut self, path: PathBuf) {
         if path != self.profile().prefix_dir {
             let profile = self.edit();
             profile.prefix_dir = path;
@@ -583,7 +593,40 @@ impl Setup {
             self.relaunch = false;
             self.autorun = false;
         }
+    }
+
+    fn folder(&mut self, path: PathBuf) -> Task<Message> {
+        self.standalone_hint = None;
+        self.picked_matches.clear();
         self.error = None;
+        let selection = resolve_prefix_selection(&path)
+            .unwrap_or_else(|_| PrefixSelection::Unresolved(path.components().collect()));
+        match selection {
+            PrefixSelection::Prefix {
+                prefix_dir,
+                auto_adjusted,
+            } => {
+                self.set_prefix_path(prefix_dir);
+                if auto_adjusted {
+                    self.notice = Some("Located the enclosing game prefix folder automatically.");
+                }
+            }
+            PrefixSelection::MultiplePrefixes(matches) => {
+                self.set_prefix_path(path.components().collect());
+                self.picked_matches = matches;
+                self.notice =
+                    Some("Multiple installations found inside this folder — pick one below.");
+            }
+            PrefixSelection::StandaloneGame(install) => {
+                self.set_prefix_path(path.components().collect());
+                self.standalone_hint = Some(install.root_dir);
+                self.notice =
+                    Some("Found Dragon Quest X game files, but outside a compatibility folder.");
+            }
+            PrefixSelection::Unresolved(norm) => {
+                self.set_prefix_path(norm);
+            }
+        }
         self.scan()
     }
 
@@ -797,6 +840,13 @@ impl Setup {
                 return Task::perform(kind.pick(), move |path| M::Picked(kind, path));
             }
             M::DefaultFolder => return self.folder(self.default_folder.clone()),
+            M::SelectDiscovered(path) => {
+                self.standalone_hint = None;
+                self.picked_matches.clear();
+                self.error = None;
+                self.set_prefix_path(path);
+                return self.scan();
+            }
             M::Start(Job::Inspect | Job::Export) => {}
             M::Start(job) if self.allowed(job) => {
                 let setup = self.clone();
@@ -1073,6 +1123,7 @@ mod tests {
             engine: true,
             runtime: Ok(RuntimeState::default()),
             snapshots: Ok(vec![]),
+            discovered: vec![],
             prefix_exists: profile.prefix_dir.is_dir(),
         })
     }
@@ -1206,7 +1257,20 @@ mod tests {
             advanced::{layout::Limits, widget::Tree},
         };
         let (_tmp, _paths, mut s) = fixture();
-        s.check = Some(fake_check(&s));
+        let mut check = fake_check(&s);
+        let alt = _tmp.path().join("detected-alt");
+        game_files(&alt);
+        if let Some(install) = detect_dqx_in_prefix(&alt).unwrap() {
+            Arc::get_mut(&mut check)
+                .unwrap()
+                .discovered
+                .push(DiscoveredInstall {
+                    prefix_dir: alt,
+                    installation: install,
+                    easy_play_detected: true,
+                });
+        }
+        s.check = Some(check);
         s.details = true;
         s.edit().clarity_enabled = true;
         let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 16.into());
@@ -1530,5 +1594,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn picking_drive_c_with_trailing_slash_resolves_enclosing_prefix() {
+        let (tmp, _, mut s) = fixture();
+        let prefix = tmp.path().join("existing-prefix");
+        game_files(&prefix);
+        let picked = prefix.join("drive_c/");
+        assert!(Picker::Folder.accepts(&picked));
+        let _ = s.update(Message::Picked(Picker::Folder, Some(picked)));
+        assert_eq!(s.profile().prefix_dir, prefix);
+        assert!(s.notice.is_some());
+        assert!(s.standalone_hint.is_none());
+        assert!(!s.saved);
+    }
+
+    #[test]
+    fn picking_standalone_folder_and_selecting_discovered_install() {
+        let (tmp, _, mut s) = fixture();
+        let standalone = tmp.path().join("standalone/DRAGON QUEST X");
+        for name in ["Boot/DQXBoot.exe", "Game/DQXGame.exe"] {
+            let path = standalone.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let _ = s.update(Message::Picked(Picker::Folder, Some(standalone.clone())));
+        assert_eq!(s.standalone_hint.as_deref(), Some(standalone.as_path()));
+        let _ = s.update(Message::Scanned(Ok(fake_check(&s))));
+        let discovered = tmp.path().join("detected-prefix");
+        game_files(&discovered);
+        let _ = s.update(Message::SelectDiscovered(discovered.clone()));
+        assert_eq!(s.profile().prefix_dir, discovered);
+        assert!(s.standalone_hint.is_none());
+        assert!(!s.saved);
     }
 }

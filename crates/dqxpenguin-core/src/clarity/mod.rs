@@ -375,6 +375,10 @@ pub fn build_clarity_launch_spec(
     }
     let mut dll_overrides = opts.extra_dll_overrides.clone();
     dll_overrides.push(("version".into(), "n,b".into()));
+    let wine_path = detect_dqx_in_prefix(prefix_dir).ok().flatten().map_or_else(
+        || DQX_WIN_GAME_DIR.to_owned(),
+        |game| game.windows_game_dir(prefix_dir),
+    );
     backend.build_launch_spec(&LaunchRequest {
         executable,
         args: if opts.autorun {
@@ -384,7 +388,7 @@ pub fn build_clarity_launch_spec(
         },
         cwd: Some(dir),
         prefix_dir: prefix_dir.into(),
-        wine_path: Some(DQX_WIN_GAME_DIR.into()),
+        wine_path: Some(wine_path),
         dll_overrides,
         dxvk_device_filter: opts.dxvk_device_filter.clone(),
         dri_prime: opts.dri_prime.clone(),

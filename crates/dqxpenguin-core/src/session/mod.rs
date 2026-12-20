@@ -16,7 +16,7 @@ use crate::{
     clarity::{
         ClarityLaunchOptions, ClarityStatus, build_clarity_launch_spec, inspect_clarity_status,
     },
-    game::{DQX_WIN_GAME_DIR, DetectedInstallation, detect_dqx_in_prefix},
+    game::{DetectedInstallation, detect_dqx_in_prefix},
     lock::PrefixLock,
     prefix::{
         EasyPlaySaveInfo,
@@ -260,6 +260,7 @@ impl GameSessionSupervisor {
             detect_dqx_in_prefix(prefix_dir)?.ok_or_else(|| CoreError::BaseGameNotInstalled {
                 prefix: prefix_dir.into(),
             })?;
+        let wine_path = game.windows_game_dir(prefix_dir);
         let executable = match mode {
             LaunchMode::JapaneseBase | LaunchMode::UpdateOnly => game.boot_exe,
             LaunchMode::ConfigUtility => {
@@ -292,7 +293,7 @@ impl GameSessionSupervisor {
             cwd: executable.parent().map(Path::to_owned),
             executable,
             prefix_dir: prefix_dir.into(),
-            wine_path: Some(DQX_WIN_GAME_DIR.into()),
+            wine_path: Some(wine_path),
             proton_verb: ProtonVerb::WaitForExitAndRun,
             dxvk_device_filter: opts.dxvk_device_filter.clone(),
             dri_prime: opts.dri_prime.clone(),
@@ -383,6 +384,7 @@ impl GameSessionSupervisor {
 mod tests {
     use super::{LaunchMode::*, *};
     use crate::{
+        game::DQX_WIN_GAME_DIR,
         paths::{default_dqx_dir, isolated_clarity_dir},
         runtime::{DiscoveredProton, FakeProcessRunner, ProtonSource, WineWow64Mode},
     };

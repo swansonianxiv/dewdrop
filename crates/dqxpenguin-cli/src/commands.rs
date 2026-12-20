@@ -20,7 +20,10 @@ use dqxpenguin_core::{
         DiagnosticExportFormat, SanitizedErrorEntry, collect_diagnostics, export_report,
         format_json_preview, format_text_preview,
     },
-    game::{InstallCoordinator, InstallLaunchOptions, detect_dqx_at, detect_dqx_in_prefix},
+    game::{
+        InstallCoordinator, InstallLaunchOptions, PrefixSelection, detect_dqx_at,
+        detect_dqx_in_prefix, resolve_prefix_selection,
+    },
     hash::{verify_sha256, verify_sha512},
     host_env::{SandboxKind, find_in_path},
     lock::PrefixLock,
@@ -237,7 +240,12 @@ fn game(action: GameAction) -> Result<(), Box<dyn Error>> {
             let found = if let Some(root) = dir {
                 detect_dqx_at(root)?
             } else if let Some(prefix) = prefix {
-                detect_dqx_in_prefix(prefix)?
+                match resolve_prefix_selection(prefix)? {
+                    PrefixSelection::Prefix { prefix_dir, .. } => {
+                        detect_dqx_in_prefix(&prefix_dir)?
+                    }
+                    _ => detect_dqx_in_prefix(prefix)?,
+                }
             } else {
                 let profile = resolve_target(Target::default())?.1;
                 detect_dqx_in_prefix(&profile.prefix_dir)?

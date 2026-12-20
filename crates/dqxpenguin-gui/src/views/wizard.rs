@@ -277,29 +277,91 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     if !s.busy() {
         controls = controls.push(action("Re-scan Folder", Some(Message::Scan), false));
     }
-    column![
-        card(
+    let mut body = column![card(
+        column![
+            heading("Selected folder", 16).color(GOLD),
+            panel(
+                text(s.profile().prefix_dir.display().to_string())
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                INSET,
+                LINE
+            )
+            .padding(13)
+            .width(Fill),
+            controls,
+            text(
+                "Pick the prefix folder, drive_c, or DRAGON QUEST X folder — DQXPenguin finds the installation automatically."
+            )
+            .size(15)
+            .color(MUTED)
+        ]
+        .spacing(13)
+    )]
+    .spacing(16);
+    if let Some(root) = &s.standalone_hint {
+        body = body.push(callout(
             column![
-                heading("Selected folder", 16).color(GOLD),
-                panel(
-                    text(s.profile().prefix_dir.display().to_string())
-                        .wrapping(text::Wrapping::WordOrGlyph),
-                    INSET,
-                    LINE
-                )
-                .padding(13)
-                .width(Fill),
-                controls,
-                text("For an existing game, select the folder containing drive_c or pfx.")
-                    .size(15)
-                    .color(MUTED)
+                heading("Standalone game folder detected", 16).color(GOLD),
+                text(format!(
+                    "Dragon Quest X files were found at {}, outside a compatibility folder. Choose the enclosing folder that contains drive_c, or install into a managed folder.",
+                    root.display()
+                ))
+                .size(15)
+                .wrapping(text::Wrapping::WordOrGlyph),
             ]
-            .spacing(13)
-        ),
-        card(folder_checks(s))
-    ]
-    .spacing(16)
-    .into()
+            .spacing(6),
+            AMBER,
+        ));
+    }
+    let detected: Vec<_> = if !s.picked_matches.is_empty() {
+        s.picked_matches.iter().collect()
+    } else if let Some(check) = &s.check {
+        check
+            .discovered
+            .iter()
+            .filter(|d| d.prefix_dir != s.profile().prefix_dir)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !detected.is_empty() {
+        let mut list = column![heading("Detected on this computer", 16).color(GOLD)].spacing(10);
+        for item in detected {
+            let mut meta = row![
+                text(item.prefix_dir.display().to_string())
+                    .size(14)
+                    .color(MUTED)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .width(Fill),
+            ]
+            .spacing(8)
+            .align_y(Center);
+            if item.easy_play_detected {
+                meta = meta.push(badge("Easy Play saves", AMBER));
+            }
+            list = list.push(
+                panel(
+                    row![
+                        meta,
+                        action(
+                            "Use This Installation",
+                            (!s.busy())
+                                .then_some(Message::SelectDiscovered(item.prefix_dir.clone())),
+                            !s.game()
+                        )
+                    ]
+                    .spacing(12)
+                    .align_y(Center),
+                    INSET,
+                    LINE,
+                )
+                .padding(11)
+                .width(Fill),
+            );
+        }
+        body = body.push(card(list));
+    }
+    body.push(card(folder_checks(s))).into()
 }
 
 fn option<'a>(

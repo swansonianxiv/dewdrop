@@ -1,14 +1,24 @@
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
 };
 
 use serde::Serialize;
 
-use crate::Result;
+use crate::{Result, paths::AppPaths, prefix::detect_easy_play_data};
 
 pub const DQX_WIN_GAME_DIR: &str = r"C:\Program Files (x86)\SquareEnix\DRAGON QUEST X\Game";
-const DEFAULT_ROOT: &str = "Program Files (x86)/SquareEnix/DRAGON QUEST X";
+const COMMON_RELATIVE_ROOTS: &[&str] = &[
+    "Program Files (x86)/SquareEnix/DRAGON QUEST X",
+    "Program Files/SquareEnix/DRAGON QUEST X",
+    "SquareEnix/DRAGON QUEST X",
+    "Games/DRAGON QUEST X",
+    "DRAGON QUEST X",
+];
+const SKIP_WALK_DIRS: &[&str] = &["windows", "users", "dqxpenguin-tools", "dqxclarity"];
+const MAX_DRIVE_WALK_DEPTH: usize = 4;
+const MAX_ANCESTOR_STEPS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DetectedInstallation {
@@ -21,9 +31,58 @@ pub struct DetectedInstallation {
     pub title_exe: Option<PathBuf>,
 }
 
+impl DetectedInstallation {
+    /// Return the Windows directory containing `DQXGame.exe` for `WINEPATH`.
+    pub fn windows_game_dir(&self, prefix_dir: &Path) -> String {
+        let Some(game_parent) = self.game_exe.parent() else {
+            return DQX_WIN_GAME_DIR.into();
+        };
+        let norm_prefix = normalize_path(prefix_dir);
+        for layout in ["drive_c", "pfx/drive_c"] {
+            let drive = norm_prefix.join(layout);
+            if let Ok(rel) = game_parent.strip_prefix(&drive) {
+                let parts: Vec<_> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect();
+                if !parts.is_empty() {
+                    return format!(r"C:\{}", parts.join(r"\"));
+                }
+            }
+        }
+        DQX_WIN_GAME_DIR.into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiscoveredInstall {
+    pub prefix_dir: PathBuf,
+    pub installation: DetectedInstallation,
+    pub easy_play_detected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum PrefixSelection {
+    /// Resolved prefix root (directly picked, enclosing a picked subfolder, or uniquely nested).
+    Prefix {
+        prefix_dir: PathBuf,
+        auto_adjusted: bool,
+    },
+    /// Multiple DQX prefixes exist directly beneath the picked container folder.
+    MultiplePrefixes(Vec<DiscoveredInstall>),
+    /// Standalone DQX game files found with no enclosing Wine prefix (`drive_c`).
+    StandaloneGame(DetectedInstallation),
+    /// No DQX found; normalized path to use as a fresh prefix directory.
+    Unresolved(PathBuf),
+}
+
+pub(super) fn normalize_path(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
 pub(super) fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     // Linux follows a final symlink even for lstat when given a trailing slash.
-    let path = path.components().as_path();
+    let path = normalize_path(path);
     match path.symlink_metadata() {
         Ok(meta) => Ok(Some(meta)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -36,57 +95,333 @@ pub(super) fn real_dir(path: &Path) -> Result<bool> {
 }
 
 pub(super) fn regular_file(path: PathBuf) -> Result<Option<PathBuf>> {
+    let path = normalize_path(&path);
     Ok(metadata(&path)?.filter(|m| m.is_file()).map(|_| path))
 }
 
-pub fn detect_dqx_at(root_dir: &Path) -> Result<Option<DetectedInstallation>> {
-    let boot = root_dir.join("Boot");
-    let game = root_dir.join("Game");
-    if !real_dir(root_dir)? || !real_dir(&boot)? || !real_dir(&game)? {
-        return Ok(None);
+fn find_child_dir(parent: &Path, expected: &str) -> Result<Option<PathBuf>> {
+    let exact = parent.join(expected);
+    if let Some(meta) = metadata(&exact)? {
+        return Ok(meta.is_dir().then_some(exact));
     }
-    let Some(boot_exe) = regular_file(boot.join("DQXBoot.exe"))? else {
+    let Ok(entries) = fs::read_dir(parent) else {
         return Ok(None);
     };
-    let Some(game_exe) = regular_file(game.join("DQXGame.exe"))? else {
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+        {
+            let path = entry.path();
+            if real_dir(&path)? {
+                return Ok(Some(path));
+            }
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+fn find_child_file(parent: &Path, expected: &str) -> Result<Option<PathBuf>> {
+    let exact = parent.join(expected);
+    if let Some(meta) = metadata(&exact)? {
+        return Ok(meta.is_file().then_some(exact));
+    }
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Ok(None);
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+        {
+            return regular_file(entry.path());
+        }
+    }
+    Ok(None)
+}
+
+pub fn detect_dqx_at(root_dir: &Path) -> Result<Option<DetectedInstallation>> {
+    let root_dir = normalize_path(root_dir);
+    if !real_dir(&root_dir)? {
+        return Ok(None);
+    }
+    let Some(boot) = find_child_dir(&root_dir, "Boot")? else {
+        return Ok(None);
+    };
+    let Some(game) = find_child_dir(&root_dir, "Game")? else {
+        return Ok(None);
+    };
+    let Some(boot_exe) = find_child_file(&boot, "DQXBoot.exe")? else {
+        return Ok(None);
+    };
+    let Some(game_exe) = find_child_file(&game, "DQXGame.exe")? else {
         return Ok(None);
     };
     Ok(Some(DetectedInstallation {
-        root_dir: root_dir.into(),
+        root_dir,
         boot_exe,
-        launcher_exe: regular_file(boot.join("DQXLauncher.exe"))?,
+        launcher_exe: find_child_file(&boot, "DQXLauncher.exe")?,
         game_exe,
-        config_exe: regular_file(game.join("DQXConfig.exe"))?,
-        updater_exe: regular_file(boot.join("DQXUpdater.exe"))?,
-        title_exe: regular_file(boot.join("DQXTitle.exe"))?,
+        config_exe: find_child_file(&game, "DQXConfig.exe")?,
+        updater_exe: find_child_file(&boot, "DQXUpdater.exe")?,
+        title_exe: find_child_file(&boot, "DQXTitle.exe")?,
     }))
 }
 
+fn detect_in_drive_shallow(dir: &Path, depth: usize) -> Result<Option<DetectedInstallation>> {
+    if depth > MAX_DRIVE_WALK_DEPTH {
+        return Ok(None);
+    }
+    if depth > 0
+        && let Some(found) = detect_dqx_at(dir)?
+    {
+        return Ok(Some(found));
+    }
+    if depth == MAX_DRIVE_WALK_DEPTH {
+        return Ok(None);
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(None);
+    };
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if SKIP_WALK_DIRS
+            .iter()
+            .any(|s| name_str.eq_ignore_ascii_case(s))
+        {
+            continue;
+        }
+        let path = entry.path();
+        if real_dir(&path)? {
+            subdirs.push(path);
+        }
+    }
+    subdirs.sort();
+    for sub in subdirs {
+        if let Some(found) = detect_in_drive_shallow(&sub, depth + 1)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 pub fn detect_dqx_in_prefix(prefix_dir: &Path) -> Result<Option<DetectedInstallation>> {
-    if !real_dir(prefix_dir)? {
+    let prefix_dir = normalize_path(prefix_dir);
+    if !real_dir(&prefix_dir)? {
         return Ok(None);
     }
     // UMU may use pfx -> . alongside the actual drive_c. Inspect each component
-    // before descending, including the publisher and Program Files directories.
-    'layout: for drive in ["drive_c", "pfx/drive_c"] {
-        let mut root = prefix_dir.to_owned();
-        for component in Path::new(drive).iter().chain(Path::new(DEFAULT_ROOT)) {
-            root.push(component);
-            if !real_dir(&root)? {
-                continue 'layout;
+    // before descending, never following symlinks.
+    for drive_layout in ["drive_c", "pfx/drive_c"] {
+        let mut drive = prefix_dir.clone();
+        let mut valid_drive = true;
+        for component in Path::new(drive_layout).iter() {
+            drive.push(component);
+            if !real_dir(&drive)? {
+                valid_drive = false;
+                break;
             }
         }
-        if let Some(installation) = detect_dqx_at(&root)? {
+        if !valid_drive {
+            continue;
+        }
+        'common: for rel in COMMON_RELATIVE_ROOTS {
+            let mut root = drive.clone();
+            for component in Path::new(rel).iter() {
+                root.push(component);
+                if !real_dir(&root)? {
+                    continue 'common;
+                }
+            }
+            if let Some(installation) = detect_dqx_at(&root)? {
+                return Ok(Some(installation));
+            }
+        }
+        if let Some(installation) = detect_in_drive_shallow(&drive, 0)? {
             return Ok(Some(installation));
         }
     }
     Ok(None)
 }
 
+fn has_real_drive_c(prefix: &Path) -> bool {
+    real_dir(&prefix.join("drive_c")).unwrap_or(false)
+        || (real_dir(&prefix.join("pfx")).unwrap_or(false)
+            && real_dir(&prefix.join("pfx/drive_c")).unwrap_or(false))
+}
+
+fn record_if_installed(
+    prefix: PathBuf,
+    seen: &mut BTreeSet<PathBuf>,
+    found: &mut Vec<DiscoveredInstall>,
+) {
+    let prefix = normalize_path(&prefix);
+    if !real_dir(&prefix).unwrap_or(false) {
+        return;
+    }
+    let Ok(canonical) = fs::canonicalize(&prefix) else {
+        return;
+    };
+    if !seen.insert(canonical) {
+        return;
+    }
+    if let Ok(Some(installation)) = detect_dqx_in_prefix(&prefix) {
+        let easy_play_detected = detect_easy_play_data(&prefix).is_ok_and(|info| info.is_some());
+        found.push(DiscoveredInstall {
+            prefix_dir: prefix,
+            installation,
+            easy_play_detected,
+        });
+    }
+}
+
+pub fn discover_installations_in_roots(
+    prefix_dirs: &[PathBuf],
+    container_dirs: &[PathBuf],
+) -> Vec<DiscoveredInstall> {
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    for prefix in prefix_dirs {
+        record_if_installed(prefix.clone(), &mut seen, &mut found);
+    }
+    for container in container_dirs {
+        let container = normalize_path(container);
+        if !real_dir(&container).unwrap_or(false) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&container) else {
+            continue;
+        };
+        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        children.sort();
+        for child in children {
+            if real_dir(&child).unwrap_or(false) {
+                record_if_installed(child, &mut seen, &mut found);
+            }
+        }
+    }
+    found.sort_by(|a, b| a.prefix_dir.cmp(&b.prefix_dir));
+    found
+}
+
+/// Scan standard Linux Wine/UMU/Steam/Heroic/Bottles prefix locations (read-only).
+pub fn discover_existing_installations(paths: &AppPaths) -> Vec<DiscoveredInstall> {
+    let mut prefix_dirs = Vec::new();
+    let mut container_dirs = vec![paths.prefixes_dir()];
+    if let Some(data_root) = paths.data_dir.parent() {
+        for rel in [
+            "dqxpenguin-poc/prefixes",
+            "umu",
+            "umu/prefixes",
+            "bottles/bottles",
+            "Steam/steamapps/compatdata",
+        ] {
+            container_dirs.push(data_root.join(rel));
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        prefix_dirs.push(home.join(".wine"));
+        for rel in [
+            "Games",
+            "Games/Heroic/Prefixes",
+            ".steam/steam/steamapps/compatdata",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/compatdata",
+            ".var/app/com.usebottles.bottles/data/bottles/bottles",
+        ] {
+            container_dirs.push(home.join(rel));
+        }
+    }
+    discover_installations_in_roots(&prefix_dirs, &container_dirs)
+}
+
+/// Resolve a user-picked folder (prefix root, `drive_c/`, `pfx/`, `DRAGON QUEST X/`,
+/// `Boot/`, `Game/`, or a parent container folder) to the enclosing prefix when possible.
+pub fn resolve_prefix_selection(selected: &Path) -> Result<PrefixSelection> {
+    let norm = normalize_path(selected);
+    if detect_dqx_in_prefix(&norm)?.is_some() {
+        return Ok(PrefixSelection::Prefix {
+            prefix_dir: norm,
+            auto_adjusted: false,
+        });
+    }
+    for ancestor in norm.ancestors().skip(1).take(MAX_ANCESTOR_STEPS) {
+        if ancestor.parent().is_none() {
+            break;
+        }
+        if detect_dqx_in_prefix(ancestor)?.is_some() {
+            return Ok(PrefixSelection::Prefix {
+                prefix_dir: ancestor.to_path_buf(),
+                auto_adjusted: true,
+            });
+        }
+    }
+    if norm
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("drive_c") || n.eq_ignore_ascii_case("pfx"))
+        && let Some(parent) = norm.parent()
+        && parent.parent().is_some()
+        && real_dir(parent)?
+        && has_real_drive_c(parent)
+    {
+        return Ok(PrefixSelection::Prefix {
+            prefix_dir: parent.to_path_buf(),
+            auto_adjusted: true,
+        });
+    }
+    if real_dir(&norm)? {
+        let mut containers = vec![norm.clone()];
+        if let Ok(entries) = fs::read_dir(&norm) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if ["prefixes", "compatdata", "bottles"]
+                    .iter()
+                    .any(|sub| name_str.eq_ignore_ascii_case(sub))
+                    && real_dir(&entry.path()).unwrap_or(false)
+                {
+                    containers.push(entry.path());
+                }
+            }
+        }
+        let matches = discover_installations_in_roots(&[], &containers);
+        match matches.len() {
+            1 => {
+                return Ok(PrefixSelection::Prefix {
+                    prefix_dir: matches[0].prefix_dir.clone(),
+                    auto_adjusted: true,
+                });
+            }
+            n if n > 1 => return Ok(PrefixSelection::MultiplePrefixes(matches)),
+            _ => {}
+        }
+    }
+    if let Some(install) = detect_dqx_at(&norm)? {
+        return Ok(PrefixSelection::StandaloneGame(install));
+    }
+    if norm
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("boot") || n.eq_ignore_ascii_case("game"))
+        && let Some(parent) = norm.parent()
+        && let Some(install) = detect_dqx_at(parent)?
+    {
+        return Ok(PrefixSelection::StandaloneGame(install));
+    }
+    Ok(PrefixSelection::Unresolved(norm))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    const DEFAULT_ROOT: &str = "Program Files (x86)/SquareEnix/DRAGON QUEST X";
 
     fn install(root: &Path) {
         for exe in ["Boot/DQXBoot.exe", "Game/DQXGame.exe"] {
@@ -124,6 +459,7 @@ mod tests {
             assert_eq!(found.config_exe, Some(root.join("Game/DQXConfig.exe")));
             assert_eq!(found.updater_exe, Some(root.join("Boot/DQXUpdater.exe")));
             assert_eq!(found.title_exe, Some(root.join("Boot/DQXTitle.exe")));
+            assert_eq!(found.windows_game_dir(prefix), DQX_WIN_GAME_DIR);
         }
     }
 
@@ -158,6 +494,111 @@ mod tests {
             }
             fs::remove_file(&path).unwrap();
             fs::rename(&real, &path).unwrap();
+        }
+    }
+
+    #[test]
+    fn resolves_subfolders_containers_and_empty_drive_c() {
+        let tmp = tempfile::tempdir().unwrap();
+        let container = tmp.path().join("prefixes");
+        let prefix = container.join("umu-default");
+        let root = prefix.join("drive_c").join(DEFAULT_ROOT);
+        install(&root);
+        symlink(".", prefix.join("pfx")).unwrap();
+        for picked in [
+            prefix.join("drive_c"),
+            prefix.join("drive_c/"),
+            prefix.join("pfx"),
+            root.clone(),
+            root.join("Boot"),
+            root.join("Game"),
+            container.clone(),
+        ] {
+            assert_eq!(
+                resolve_prefix_selection(&picked).unwrap(),
+                PrefixSelection::Prefix {
+                    prefix_dir: prefix.clone(),
+                    auto_adjusted: true,
+                },
+                "failed for {}",
+                picked.display()
+            );
+        }
+        assert_eq!(
+            resolve_prefix_selection(&prefix).unwrap(),
+            PrefixSelection::Prefix {
+                prefix_dir: prefix.clone(),
+                auto_adjusted: false,
+            }
+        );
+        let empty = container.join("empty");
+        fs::create_dir_all(empty.join("drive_c")).unwrap();
+        assert_eq!(
+            resolve_prefix_selection(&empty.join("drive_c/")).unwrap(),
+            PrefixSelection::Prefix {
+                prefix_dir: empty,
+                auto_adjusted: true,
+            }
+        );
+        let second = container.join("second");
+        install(&second.join("drive_c/Games/DRAGON QUEST X"));
+        assert!(matches!(
+            resolve_prefix_selection(&container).unwrap(),
+            PrefixSelection::MultiplePrefixes(items) if items.len() == 2
+        ));
+    }
+
+    #[test]
+    fn finds_custom_in_prefix_case_insensitive_and_standalone_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path().join("custom");
+        let custom = prefix.join("drive_c/MyGames/dqx");
+        for exe in ["boot/dqxboot.exe", "game/dqxgame.exe"] {
+            let p = custom.join(exe);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, []).unwrap();
+        }
+        let found = detect_dqx_in_prefix(&prefix).unwrap().unwrap();
+        assert_eq!(found.root_dir, custom);
+        assert_eq!(found.windows_game_dir(&prefix), r"C:\MyGames\dqx\game");
+
+        let standalone = tmp.path().join("standalone/DRAGON QUEST X");
+        install(&standalone);
+        assert!(matches!(
+            resolve_prefix_selection(&standalone).unwrap(),
+            PrefixSelection::StandaloneGame(info) if info.root_dir == standalone
+        ));
+        assert!(matches!(
+            resolve_prefix_selection(&standalone.join("Game")).unwrap(),
+            PrefixSelection::StandaloneGame(info) if info.root_dir == standalone
+        ));
+    }
+
+    #[test]
+    fn discovers_across_roots_dedupes_and_skips_symlinks_and_private_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let direct = tmp.path().join("wine");
+        let container = tmp.path().join("games");
+        let nested = container.join("slot");
+        install(&direct.join("drive_c").join(DEFAULT_ROOT));
+        install(&nested.join("drive_c/Games/DRAGON QUEST X"));
+        symlink(&nested, container.join("alias")).unwrap();
+        // Should never discover game binaries parked inside users/ or dqxclarity/.
+        let skipped = container.join("ignored");
+        install(&skipped.join("drive_c/users/alice/DRAGON QUEST X"));
+        install(&skipped.join("drive_c/dqxclarity/DRAGON QUEST X"));
+        let found =
+            discover_installations_in_roots(&[direct.clone(), direct.clone()], &[container]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].prefix_dir, container_or(&nested, &direct).0);
+        assert_eq!(found[1].prefix_dir, container_or(&nested, &direct).1);
+    }
+
+    fn container_or(a: &Path, b: &Path) -> (PathBuf, PathBuf) {
+        if a <= b {
+            (a.to_path_buf(), b.to_path_buf())
+        } else {
+            (b.to_path_buf(), a.to_path_buf())
         }
     }
 }
