@@ -31,6 +31,13 @@ impl PrefixLock {
     }
 }
 
+impl Drop for PrefixLock {
+    fn drop(&mut self) {
+        // Explicitly unlock so a concurrently forked child awaiting exec cannot hold the flock.
+        let _ = self._file.unlock();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
