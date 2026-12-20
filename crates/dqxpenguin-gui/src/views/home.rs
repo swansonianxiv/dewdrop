@@ -1,14 +1,18 @@
-use super::{notice_with_help, wizard};
+use super::{
+    icons::{self, Icon},
+    notice_with_help, wizard,
+};
 use crate::{
-    app::{HelpTopic, Job, Message, Picker, Setup},
+    app::{HelpTopic, Job, Message, Picker, Screen, Setup},
     theme::*,
 };
 use dqxpenguin_core::{
     clarity::{ClpkDigestStatus, ClpkInspection},
+    config::BackendKind,
     session::LaunchMode,
 };
 use iced::{
-    Element, Fill,
+    Center, Element, Fill,
     widget::{column, row, text},
 };
 
@@ -25,7 +29,8 @@ fn pack_summary<'a>(pack: &'a ClpkInspection, expanded: Option<HelpTopic>) -> El
             pack.format_version,
             pack.entry_count
         ))
-        .size(14)
+        .size(13)
+        .color(IVORY)
         .wrapping(text::Wrapping::WordOrGlyph)
     ]
     .spacing(8);
@@ -44,53 +49,99 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     use LaunchMode::*;
     let idle = !s.busy();
     let english = s.profile().clarity_enabled;
-    let readiness = |yes, no, ok| {
-        if ok {
-            badge(yes, GREEN)
-        } else {
-            badge(no, SUBTLE)
-        }
+
+    let (status_title, status_icon, status_tint, status_detail) = if s.scanning {
+        (
+            "Checking game files…",
+            Icon::Refresh,
+            BLUE_LIGHT,
+            "Verifying your game folder and compatibility engine.",
+        )
+    } else if s.official_only.is_some() {
+        (
+            "Official client ready",
+            Icon::Alert,
+            AMBER,
+            "Only the official Japanese client could be verified. Refresh Status after fixing the error above.",
+        )
+    } else if !s.game() {
+        (
+            "Game not located",
+            Icon::Alert,
+            AMBER,
+            "Open the Setup Wizard to locate an existing installation or install the free trial.",
+        )
+    } else if !s.ready(false) {
+        (
+            "Engine setup needed",
+            Icon::Alert,
+            AMBER,
+            "Check your compatibility engine and Gamescope setting in Settings.",
+        )
+    } else if english && s.ready(true) {
+        (
+            "Ready to play in English",
+            Icon::Check,
+            GREEN,
+            "DQXClarity is installed. You can also launch the official Japanese client separately.",
+        )
+    } else if english {
+        (
+            "Ready in Japanese · DQXClarity needed for English",
+            Icon::Info,
+            BLUE_LIGHT,
+            "Install DQXClarity below to play in English, or launch the official Japanese client.",
+        )
+    } else {
+        (
+            "Ready to play",
+            Icon::Check,
+            GREEN,
+            "Official Japanese client verified. Enable optional English translation anytime below.",
+        )
     };
-    let mut hero = column![
-        row![
-            heading(format!("Profile: {}", s.name()), 18).width(Fill),
-            readiness("Japanese ready", "Japanese unavailable", s.ready(false)),
-            readiness("English ready", "English unavailable", s.ready(true))
-        ]
-        .spacing(8)
-        .align_y(iced::Center),
-        text(if s.scanning {
-            "Checking game files…"
-        } else if s.official_only.is_some() {
-            "Game installed. Only the official client could be checked. Refresh Status after fixing the problem."
-        } else if !s.game() {
-            "Game not confirmed. Open Setup to locate your installation."
-        } else if !s.ready(false) {
-            "Game installed. Check the engine and Gamescope in Settings."
-        } else if !english {
-            "Game installed. Enable DQXClarity in Settings for English play."
-        } else {
-            "Game installed. Japanese play works independently of DQXClarity."
-        })
-        .size(14)
-        .color(MUTED),
-        row![
-            action(
-                "Play in English (DQXClarity)",
-                s.start(Job::Launch(EnglishClarity { autorun: s.autorun })),
-                english
-            )
-            .width(Fill),
-            action(
-                "Play in Japanese (Official Client)",
-                s.start(Job::Launch(JapaneseBase)),
-                !english
-            )
-            .width(Fill)
-        ]
-        .spacing(12),
+
+    let mut header = row![
+        icons::icon(status_icon, status_tint, 16),
+        heading(status_title, 16).width(Fill),
+        badge(format!("Profile: {}", s.name()), SUBTLE),
     ]
-    .spacing(16);
+    .spacing(8)
+    .align_y(Center);
+    if let Some(check) = &s.check {
+        let engine_label = match check.report.backend_kind {
+            BackendKind::UmuProton => "UMU + Proton",
+            BackendKind::SystemWine => "System Wine",
+        };
+        header = header.push(badge(engine_label, SUBTLE));
+    }
+
+    let play_row = if english {
+        row![
+            primary_play(
+                "Play in English",
+                s.start(Job::Launch(EnglishClarity { autorun: s.autorun })),
+            ),
+            action(
+                "Play in Japanese",
+                s.start(Job::Launch(JapaneseBase)),
+                false
+            ),
+        ]
+        .spacing(12)
+        .align_y(Center)
+    } else {
+        row![primary_play(
+            "Play Dragon Quest X",
+            s.start(Job::Launch(JapaneseBase)),
+        )]
+        .spacing(12)
+        .align_y(Center)
+    };
+
+    let mut hero =
+        column![header, text(status_detail).size(13).color(MUTED), play_row,].spacing(16);
+
     if s.check
         .as_ref()
         .is_some_and(|c| c.report.easy_play.is_some())
@@ -120,11 +171,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     };
     let actions = row![
         action(update, s.start(Job::Launch(UpdateOnly)), false),
-        action(
-            "Config Tool (DQXConfig)",
-            s.start(Job::Launch(ConfigUtility)),
-            false
-        ),
+        action("Config Tool", s.start(Job::Launch(ConfigUtility)), false),
         action(
             "Install Expansion…",
             (idle && s.game() && s.ready(false)).then_some(Message::Browse(Picker::Expansion)),
@@ -134,52 +181,144 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     ]
     .spacing(8)
     .wrap();
-    hero = hero
-        .push(divider())
-        .push(actions)
-        .push(
-            text("Use Desktop Mode for updates and setup. Choose only trusted Square Enix expansion installers.")
-                .size(13)
-                .color(MUTED),
-        );
+    hero = hero.push(subtle_divider()).push(actions).push(
+        text(
+            "Update Game runs official patches · Config Tool adjusts display, audio, and controller · Use Desktop Mode for updates and setup.",
+        )
+        .size(13)
+        .color(MUTED),
+    );
 
-    let mut clarity = column![heading("DQXClarity & language packs", 18)].spacing(12);
-    if let Some(check) = &s.check {
-        let status = &check.report.clarity;
-        let hook = match &status.dragonhook {
-            Some(h) if h.matches_v690_reference => "matches v6.9.0",
-            Some(h) if h.installed => "differs from v6.9.0 — Clarity may replace it",
-            Some(_) => "missing",
-            None => "unavailable",
-        };
-        clarity = clarity.push(
-            text(format!(
-                "{} — Version {} — DragonHook version.dll {hook}",
-                if status.installed {
-                    "Installed"
+    let clarity_card = if !english {
+        let mut inner = column![
+            row![
+                heading("English Translation (Optional)", 16).width(Fill),
+                badge("Off", SUBTLE),
+            ]
+            .spacing(12)
+            .align_y(Center),
+            text(
+                "Play with community English translation via DQXClarity without changing your official Japanese setup.",
+            )
+            .size(13)
+            .color(MUTED),
+            row![
+                action(
+                    "Enable in Settings",
+                    idle.then_some(Message::Screen(Screen::Settings)),
+                    false,
+                ),
+                action(
+                    "Inspect .clpk Pack…",
+                    s.allowed(Job::Inspect)
+                        .then_some(Message::Browse(Picker::Pack)),
+                    false,
+                ),
+            ]
+            .spacing(8)
+            .wrap(),
+        ]
+        .spacing(12);
+        if let Some(pack) = &s.pack {
+            inner = inner
+                .push(label("Selected pack (read only)", 14))
+                .push(pack_summary(pack, s.expanded_help));
+        }
+        card(inner)
+    } else {
+        let mut clarity = column![
+            row![
+                heading("English Translation (DQXClarity)", 16).width(Fill),
+                if s.ready(true) {
+                    badge("Ready", GREEN)
                 } else {
-                    "Not installed"
+                    badge("Install needed", AMBER)
                 },
-                status.version_update.as_deref().unwrap_or("unknown")
-            ))
-            .size(14),
-        );
-        for pack in &status.language_packs {
-            clarity = clarity.push(pack_summary(pack, s.expanded_help));
+            ]
+            .spacing(12)
+            .align_y(Center),
+        ]
+        .spacing(12);
+        if let Some(check) = &s.check {
+            let status = &check.report.clarity;
+            let version = status.version_update.as_deref().unwrap_or("unknown");
+            let (hook_icon, hook_tint, hook_detail, hook_badge, hook_accent) =
+                match &status.dragonhook {
+                    Some(h) if h.matches_v690_reference => (
+                        Icon::Check,
+                        GREEN,
+                        "Matches the verified v6.9.0 reference.",
+                        "Verified",
+                        GREEN,
+                    ),
+                    Some(h) if h.installed => (
+                        Icon::Alert,
+                        AMBER,
+                        "Differs from v6.9.0 — DQXClarity may replace it on update.",
+                        "Custom",
+                        AMBER,
+                    ),
+                    Some(_) => (
+                        Icon::Info,
+                        SUBTLE,
+                        "Not installed yet inside the DQXClarity folder.",
+                        "Not installed",
+                        SUBTLE,
+                    ),
+                    None => (
+                        Icon::Info,
+                        SUBTLE,
+                        "Status unavailable until DQXClarity is checked.",
+                        "Unavailable",
+                        SUBTLE,
+                    ),
+                };
+            clarity = clarity
+                .push(status_row(
+                    if status.installed {
+                        Icon::Check
+                    } else {
+                        Icon::Info
+                    },
+                    if status.installed { GREEN } else { AMBER },
+                    "DQXClarity",
+                    format!("Version {version} · installed in its own isolated folder"),
+                    if status.installed {
+                        "Installed"
+                    } else {
+                        "Not installed"
+                    },
+                    if status.installed { GREEN } else { AMBER },
+                ))
+                .push(subtle_divider())
+                .push(status_row(
+                    hook_icon,
+                    hook_tint,
+                    "DragonHook (version.dll)",
+                    hook_detail,
+                    hook_badge,
+                    hook_accent,
+                ));
+            for pack in &status.language_packs {
+                clarity = clarity.push(pack_summary(pack, s.expanded_help));
+            }
+            if status
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("Could not inspect "))
+            {
+                clarity = clarity.push(
+                    row![
+                        icons::icon(Icon::Alert, AMBER, 16),
+                        text("A language pack could not be inspected.")
+                            .size(13)
+                            .color(AMBER)
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                );
+            }
         }
-        if status
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("Could not inspect "))
-        {
-            clarity = clarity.push(
-                text("A language pack could not be inspected.")
-                    .size(14)
-                    .color(AMBER),
-            );
-        }
-    }
-    if english {
         clarity = clarity
             .push(switch(
                 "Auto-run (/r)",
@@ -189,50 +328,67 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ))
             .push(notice_with_help(
                 "Enable SimultaneousLaunch in DQXClarity once for one-click English play.",
-                BLUE,
+                BLUE_LIGHT,
                 HelpTopic::SimultaneousLaunch,
                 s.expanded_help,
-            ));
-    }
-    clarity = clarity
-        .push(notice_with_help(
-            "DQXClarity is optional third-party software. Sign in through the official launcher to avoid storing passwords in plaintext.",
-            AMBER,
-            HelpTopic::ClaritySafety,
-            s.expanded_help,
-        ))
-        .push(
-            row![
-                action("Install / Update DQXClarity", s.start(Job::Clarity), false),
-                action(
-                    "Inspect .clpk Pack…",
-                    s.allowed(Job::Inspect)
-                        .then_some(Message::Browse(Picker::Pack)),
-                    false
-                )
+            ))
+            .push(notice_with_help(
+                "DQXClarity is optional third-party software. Sign in through the official launcher to avoid storing passwords in plaintext.",
+                AMBER,
+                HelpTopic::ClaritySafety,
+                s.expanded_help,
+            ))
+            .push(
+                row![
+                    action(
+                        "Install / Update DQXClarity",
+                        s.start(Job::Clarity),
+                        !s.ready(true) && s.game()
+                    ),
+                    action(
+                        "Inspect .clpk Pack…",
+                        s.allowed(Job::Inspect)
+                            .then_some(Message::Browse(Picker::Pack)),
+                        false
+                    )
+                ]
+                .spacing(8)
+                .wrap(),
+            );
+        if let Some(pack) = &s.pack {
+            clarity = clarity
+                .push(label("Selected pack (read only)", 14))
+                .push(pack_summary(pack, s.expanded_help));
+        }
+        card(clarity)
+    };
+
+    let guide_card = card(
+        row![
+            icons::icon(Icon::Book, GOLD, 16),
+            column![
+                label("Japanese Button Guide", 14),
+                text("Translations for Square Enix's Japanese installer, launcher, and config windows.")
+                    .size(13)
+                    .color(MUTED)
             ]
-            .spacing(8)
-            .wrap(),
-        );
-    if let Some(pack) = &s.pack {
-        clarity = clarity
-            .push(heading("Selected pack (read only)", 16))
-            .push(pack_summary(pack, s.expanded_help));
-    }
-    let mut body = column![
-        card(hero),
-        card(clarity),
-        action(
-            if s.show_guide {
-                "Hide Button Guide"
-            } else {
-                "Japanese Button Guide"
-            },
-            Some(Message::ToggleGuide),
-            false
-        )
-    ]
-    .spacing(16);
+            .spacing(4)
+            .width(Fill),
+            action(
+                if s.show_guide {
+                    "Hide Guide"
+                } else {
+                    "Show Guide"
+                },
+                Some(Message::ToggleGuide),
+                false
+            )
+        ]
+        .spacing(12)
+        .align_y(Center),
+    );
+
+    let mut body = column![card(hero), clarity_card, guide_card].spacing(16);
     if s.show_guide {
         body = body.push(wizard::guide(s.guide));
     }

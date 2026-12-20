@@ -1,6 +1,9 @@
-use super::notice_with_help;
+use super::{
+    icons::{self, Icon},
+    notice_with_help, sidebar_button,
+};
 use crate::{
-    app::{Edition, HelpTopic, Job, Message, Picker, Setup},
+    app::{Edition, HelpTopic, Job, Message, Picker, ProviderFilter, Screen, Setup},
     theme::*,
 };
 use dqxpenguin_core::{
@@ -9,8 +12,8 @@ use dqxpenguin_core::{
     prefix::deps::DiskSpaceStatus,
 };
 use iced::{
-    Center, Color, Element, Fill,
-    widget::{column, container, row, scrollable, space, text},
+    Border, Center, Color, Element, Fill, Font,
+    widget::{button, column, container, row, scrollable, space, text},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,43 +71,89 @@ impl Step {
     fn previous(self) -> Option<Self> {
         self.index().checked_sub(1).map(|i| Self::ALL[i])
     }
+
     fn next(self) -> Option<Self> {
         Self::ALL.get(self.index() + 1).copied()
     }
 }
 
+fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Button<'a, Message> {
+    let is_current = step == current;
+    let is_done = step.index() < current.index();
+    let indicator: Element<'a, Message> = if is_done {
+        icons::icon(Icon::Check, GREEN, 16)
+    } else {
+        container(
+            label(format!("{:02}", step.index() + 1), 12).color(if is_current {
+                BLUE_LIGHT
+            } else {
+                SUBTLE
+            }),
+        )
+        .width(20)
+        .align_x(Center)
+        .into()
+    };
+    button(
+        row![indicator, label(step.copy().0, 14)]
+            .spacing(12)
+            .align_y(Center),
+    )
+    .padding(12)
+    .width(Fill)
+    .on_press_maybe(can_move.then_some(Message::Step(step)))
+    .style(move |_, status| {
+        use button::Status::*;
+        let (bg, fg, border_color) = match (status, is_current) {
+            (Pressed, _) => (Some(PRESS_BG.into()), IVORY, LINE),
+            (_, true) => (
+                Some(BLUE_LIGHT.scale_alpha(0.14).into()),
+                IVORY,
+                BLUE_LIGHT.scale_alpha(0.45),
+            ),
+            (Hovered, false) => (Some(HOVER_BG.into()), IVORY, Color::TRANSPARENT),
+            (Disabled, false) => (None, SUBTLE, Color::TRANSPARENT),
+            (Active, false) => (None, MUTED, Color::TRANSPARENT),
+        };
+        button::Style {
+            background: bg,
+            text_color: fg,
+            border: Border {
+                color: border_color,
+                width: 1.,
+                radius: 8.into(),
+            },
+            ..Default::default()
+        }
+    })
+}
+
 pub fn view(s: &Setup) -> Element<'_, Message> {
+    let can_move = s.job.is_none() && !s.picking;
     let mut steps = column![
         brand(),
         space().height(20),
-        label("Setup steps", 12).color(GOLD)
+        label("Setup steps", 12).color(SUBTLE)
     ]
-    .spacing(8);
+    .spacing(4);
     for step in Step::ALL {
-        let current = s.step == step;
-        let number = format!("{:02}", step.index() + 1);
-        let chip = row![
-            label(number, 13).color(if current { BLUE } else { MUTED }),
-            label(step.copy().0, 15)
-        ]
-        .spacing(12)
-        .align_y(Center);
-        steps =
-            steps
-                .push(choice(chip, current, Message::Step(step)).on_press_maybe(
-                    (s.job.is_none() && !s.picking).then_some(Message::Step(step)),
-                ));
+        steps = steps.push(step_nav(step, s.step, can_move));
     }
-    let rail = panel(
-        steps
-            .push(space().height(Fill))
-            .push(text("Dragon Quest X Online").size(12).color(MUTED)),
-        INSET,
-        LINE,
-    )
-    .padding(20)
-    .width(240)
-    .height(Fill);
+    let mut rail_col = steps.push(space().height(Fill));
+    if s.can_return_home() {
+        rail_col = rail_col
+            .push(subtle_divider())
+            .push(space().height(8))
+            .push(sidebar_button(
+                Icon::ArrowLeft,
+                "Back to Launcher",
+                Some(Message::Screen(Screen::Home)),
+            ))
+            .push(space().height(8));
+    }
+    rail_col = rail_col.push(text("Dragon Quest X Online").size(12).color(SUBTLE));
+    let rail = sidebar(rail_col);
+
     let (_, title, subtitle) = s.step.copy();
     let body = match s.step {
         Step::Folder => folder(s),
@@ -114,14 +163,15 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         Step::Install => install(s),
     };
     let heading_row = row![
-        heading(title, 28).width(Fill),
-        label(format!("Step {} of 5", s.step.index() + 1), 13).color(MUTED)
+        heading(title, 24).width(Fill),
+        badge(format!("Step {} of 5", s.step.index() + 1), SUBTLE)
     ]
+    .spacing(12)
     .align_y(Center);
     let content = column![
-        column![heading_row, text(subtitle).color(MUTED)].spacing(8),
+        column![heading_row, text(subtitle).size(14).color(MUTED)].spacing(8),
         scrollable(
-            container(body)
+            container(container(body).width(Fill).max_width(1040))
                 .width(Fill)
                 .padding(iced::Padding::new(0.).right(16))
         )
@@ -153,7 +203,15 @@ fn footer(s: &Setup) -> Element<'_, Message> {
     };
     let mut footer = column![].spacing(8);
     if let Some(e) = &s.error {
-        footer = footer.push(panel(text(e).size(15), INSET, RED).padding(10).width(Fill));
+        footer = footer.push(callout(
+            row![
+                icons::icon(Icon::Alert, RED, 16),
+                text(e).size(13).color(IVORY).width(Fill)
+            ]
+            .spacing(12)
+            .align_y(Center),
+            RED,
+        ));
     }
     let status = if let Some(job) = s.job {
         job.activity()
@@ -169,36 +227,16 @@ fn footer(s: &Setup) -> Element<'_, Message> {
             row![
                 back,
                 text(status)
-                    .size(14)
+                    .size(13)
                     .color(GOLD)
                     .width(Fill)
                     .align_x(Center),
                 next
             ]
-            .spacing(14)
+            .spacing(12)
             .align_y(Center),
         )
         .into()
-}
-
-fn status<'a>(
-    name: &'a str,
-    description: impl Into<String>,
-    label: &'a str,
-    accent: Color,
-) -> Element<'a, Message> {
-    row![
-        column![
-            heading(name, 16),
-            text(description.into()).size(15).color(MUTED)
-        ]
-        .spacing(4)
-        .width(Fill),
-        badge(label, accent)
-    ]
-    .spacing(14)
-    .align_y(Center)
-    .into()
 }
 
 fn folder_checks(s: &Setup) -> Element<'_, Message> {
@@ -208,6 +246,7 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         } else {
             "Re-check the folder to see its status."
         })
+        .size(13)
         .color(MUTED)
         .into();
     };
@@ -216,36 +255,44 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         || "Free space unknown".into(),
         |bytes| format!("{:.1} GiB free", bytes as f64 / (1u64 << 30) as f64),
     );
-    let (label, accent) = match deps.disk_status {
-        DiskSpaceStatus::Sufficient => ("Ready", GREEN),
-        DiskSpaceStatus::MinimumOnly => ("Minimum only", AMBER),
-        DiskSpaceStatus::Insufficient => ("Low space", AMBER),
-        DiskSpaceStatus::Unknown => ("Unknown", SUBTLE),
+    let (disk_icon, disk_label, disk_accent) = match deps.disk_status {
+        DiskSpaceStatus::Sufficient => (Icon::Check, "Ready", GREEN),
+        DiskSpaceStatus::MinimumOnly => (Icon::Alert, "Minimum only", AMBER),
+        DiskSpaceStatus::Insufficient => (Icon::Alert, "Low space", AMBER),
+        DiskSpaceStatus::Unknown => (Icon::Info, "Unknown", SUBTLE),
     };
-    let disk = status(
+    let disk = status_row(
+        disk_icon,
+        disk_accent,
         "Disk Space",
-        format!("{free}  /  48 GiB minimum for a new install, 60 GiB recommended"),
-        label,
-        accent,
+        format!("{free} · 48 GiB minimum for a new install, 60 GiB recommended"),
+        disk_label,
+        disk_accent,
     );
     let game = if s.game() {
-        status(
+        status_row(
+            Icon::Check,
+            GREEN,
             "Existing Game Files",
             "You can use this installation.",
             "Found",
             GREEN,
         )
     } else {
-        status(
+        status_row(
+            Icon::Folder,
+            SUBTLE,
             "Existing Game Files",
             "Choose a different folder or start a new trial.",
             "Not found",
             SUBTLE,
         )
     };
-    let saves = if check.report.easy_play.is_some() {
+    let saves: Element<'_, Message> = if check.report.easy_play.is_some() {
         column![
-            status(
+            status_row(
+                Icon::Alert,
+                AMBER,
                 "Easy Play saves",
                 "Local character save data found in this folder.",
                 "Protect saves",
@@ -261,69 +308,21 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         .spacing(8)
         .into()
     } else {
-        status(
+        status_row(
+            Icon::Info,
+            SUBTLE,
             "Easy Play saves",
             "No local save data detected in this folder.",
             "None found",
             SUBTLE,
         )
     };
-    column![disk, game, saves].spacing(16).into()
+    column![disk, subtle_divider(), game, subtle_divider(), saves]
+        .spacing(12)
+        .into()
 }
 
 fn folder(s: &Setup) -> Element<'_, Message> {
-    let mut controls = row![
-        action(
-            "Browse Folder...",
-            (!s.busy()).then_some(Message::Browse(Picker::Folder)),
-            true
-        ),
-        action(
-            "Use Default",
-            (!s.busy()).then_some(Message::DefaultFolder),
-            false
-        ),
-    ]
-    .spacing(10);
-    if !s.busy() {
-        controls = controls.push(action("Re-scan Folder", Some(Message::Scan), false));
-    }
-    let mut body = column![card(
-        column![
-            heading("Selected folder", 16).color(GOLD),
-            panel(
-                text(s.profile().prefix_dir.display().to_string())
-                    .wrapping(text::Wrapping::WordOrGlyph),
-                INSET,
-                LINE
-            )
-            .padding(13)
-            .width(Fill),
-            controls,
-            text(
-                "Pick the prefix folder, drive_c, or DRAGON QUEST X folder — DQXPenguin finds the installation automatically."
-            )
-            .size(15)
-            .color(MUTED)
-        ]
-        .spacing(13)
-    )]
-    .spacing(16);
-    if let Some(root) = &s.standalone_hint {
-        body = body.push(callout(
-            column![
-                heading("Standalone game folder detected", 16).color(GOLD),
-                text(format!(
-                    "Dragon Quest X files were found at {}, outside a compatibility folder. Choose the enclosing folder that contains drive_c, or install into a managed folder.",
-                    root.display()
-                ))
-                .size(15)
-                .wrapping(text::Wrapping::WordOrGlyph),
-            ]
-            .spacing(6),
-            AMBER,
-        ));
-    }
     let detected: Vec<_> = if !s.picked_matches.is_empty() {
         s.picked_matches.iter().collect()
     } else if let Some(check) = &s.check {
@@ -335,17 +334,71 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     } else {
         Vec::new()
     };
-    if !detected.is_empty() {
-        let mut list = column![heading("Detected on this computer", 16).color(GOLD)].spacing(10);
+    let promote_detected = !s.game() && !detected.is_empty();
+
+    let mut controls = row![
+        action(
+            "Browse Folder…",
+            (!s.busy()).then_some(Message::Browse(Picker::Folder)),
+            !promote_detected
+        ),
+        action(
+            "Use Default",
+            (!s.busy()).then_some(Message::DefaultFolder),
+            false
+        ),
+    ]
+    .spacing(8);
+    if !s.busy() {
+        controls = controls.push(action("Re-scan Folder", Some(Message::Scan), false));
+    }
+
+    let selected_card = card(
+        column![
+            heading("Selected folder", 16),
+            panel(
+                text(s.profile().prefix_dir.display().to_string())
+                    .size(13)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                INSET,
+                LINE
+            )
+            .padding(12)
+            .width(Fill),
+            controls.wrap(),
+            text(
+                "Pick the prefix folder, drive_c, or DRAGON QUEST X folder — DQXPenguin finds the installation automatically."
+            )
+            .size(13)
+            .color(MUTED)
+        ]
+        .spacing(12),
+    );
+
+    let detected_card = (!detected.is_empty()).then(|| {
+        let heading_text = if !s.game() {
+            "Found on this computer"
+        } else {
+            "Other installations detected"
+        };
+        let mut list = column![heading(heading_text, 16)].spacing(12);
+        if !s.game() {
+            list = list.push(
+                text("DQXPenguin found an existing Dragon Quest X installation on this computer.")
+                    .size(13)
+                    .color(MUTED),
+            );
+        }
         for item in detected {
             let mut meta = row![
+                icons::icon(Icon::Folder, BLUE_LIGHT, 16),
                 text(item.prefix_dir.display().to_string())
-                    .size(14)
-                    .color(MUTED)
+                    .size(13)
+                    .color(IVORY)
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Fill),
             ]
-            .spacing(8)
+            .spacing(12)
             .align_y(Center);
             if item.easy_play_detected {
                 meta = meta.push(badge("Easy Play saves", AMBER));
@@ -366,12 +419,47 @@ fn folder(s: &Setup) -> Element<'_, Message> {
                     INSET,
                     LINE,
                 )
-                .padding(11)
+                .padding(12)
                 .width(Fill),
             );
         }
-        body = body.push(card(list));
+        card(list)
+    });
+
+    let mut body = column![].spacing(16);
+    if !s.game()
+        && let Some(card_el) = detected_card
+    {
+        body = body.push(card_el).push(selected_card);
+    } else {
+        body = body.push(selected_card);
+        if let Some(card_el) = detected_card {
+            body = body.push(card_el);
+        }
     }
+
+    if let Some(root) = &s.standalone_hint {
+        body = body.push(callout(
+            column![
+                row![
+                    icons::icon(Icon::Alert, AMBER, 16),
+                    heading("Standalone game folder detected", 16)
+                ]
+                .spacing(8)
+                .align_y(Center),
+                text(format!(
+                    "Dragon Quest X files were found at {}, outside a compatibility folder. Choose the enclosing folder that contains drive_c, or install into a managed folder.",
+                    root.display()
+                ))
+                .size(13)
+                .color(MUTED)
+                .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(8),
+            AMBER,
+        ));
+    }
+
     body.push(card(folder_checks(s))).into()
 }
 
@@ -383,16 +471,16 @@ fn option<'a>(
 ) -> Element<'a, Message> {
     choice(
         row![
-            column![heading(title, 17), text(description).size(15).color(MUTED)]
-                .spacing(6)
+            column![label(title, 14), text(description).size(13).color(MUTED)]
+                .spacing(4)
                 .width(Fill),
             badge(
                 if selected { "Selected" } else { "Select" },
-                if selected { BLUE } else { SUBTLE }
+                if selected { BLUE_LIGHT } else { SUBTLE }
             )
         ]
         .align_y(Center)
-        .spacing(10),
+        .spacing(12),
         selected,
         message,
     )
@@ -415,19 +503,23 @@ fn edition(s: &Setup) -> Element<'_, Message> {
             Message::Edition(Edition::Existing)
         )
     ]
-    .spacing(14);
+    .spacing(12);
     let mut source = column![].spacing(12);
     if trial {
         if let Some(path) = &s.trial {
             source = source
-                .push(text(path.display().to_string()).wrapping(text::Wrapping::WordOrGlyph))
+                .push(
+                    text(path.display().to_string())
+                        .size(13)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                )
                 .push(action(
                     "Use official download",
                     Some(Message::AutomaticDownload),
                     false,
                 ));
         } else {
-            source = source.push(heading("Automatic download from Square Enix", 16).color(GOLD));
+            source = source.push(heading("Automatic download from Square Enix", 16));
         }
         source = source.push(action(
             "Choose DQXInstaller_ft.zip…",
@@ -435,16 +527,22 @@ fn edition(s: &Setup) -> Element<'_, Message> {
             false,
         ));
     } else {
-        source = source.push(text(if s.scanning {
-            "Checking for the base game…"
-        } else if s.game() {
-            "Game found. Continue to use it or choose an expansion."
-        } else {
-            "Return to Game Folder to locate the base game."
-        }));
+        source = source.push(
+            text(if s.scanning {
+                "Checking for the base game…"
+            } else if s.game() {
+                "Game found. Continue to use it or choose an expansion."
+            } else {
+                "Return to Game Folder to locate the base game."
+            })
+            .size(14),
+        );
         if let Some(path) = &s.expansion {
-            source =
-                source.push(text(path.display().to_string()).wrapping(text::Wrapping::WordOrGlyph));
+            source = source.push(
+                text(path.display().to_string())
+                    .size(13)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            );
         }
         source = source.push(action(
             "Choose Setup.exe or DQXVerNInstaller.exe…",
@@ -455,19 +553,54 @@ fn edition(s: &Setup) -> Element<'_, Message> {
     body = body.push(card(
         source.push(
             text("Only use installer files you trust from Square Enix.")
-                .size(15)
+                .size(13)
                 .color(MUTED),
         ),
     ));
     body.into()
 }
 
-fn provider_notes(provider: &TranslationProviderInfo) -> &'static str {
+pub(crate) fn provider_notes(provider: &TranslationProviderInfo) -> &'static str {
     if provider.kind == TranslationProviderKind::Ollama {
         "Use 127.0.0.1:11434. The web pipe times out after 6 s, so slower translations may be lost."
     } else {
         provider.notes
     }
+}
+
+pub(crate) fn filtered_providers(
+    filter: ProviderFilter,
+    selected: TranslationProviderKind,
+) -> Vec<&'static TranslationProviderInfo> {
+    let all = all_translation_providers();
+    let mut list: Vec<_> = match filter {
+        ProviderFilter::Recommended => {
+            const PICKS: [TranslationProviderKind; 4] = [
+                TranslationProviderKind::GoogleFree,
+                TranslationProviderKind::DeepL,
+                TranslationProviderKind::Ollama,
+                TranslationProviderKind::LibreTranslate,
+            ];
+            PICKS.iter().map(|kind| provider_info(*kind)).collect()
+        }
+        ProviderFilter::Free => all
+            .iter()
+            .filter(|p| p.tier == ProviderTier::FreeApi)
+            .collect(),
+        ProviderFilter::Local => all
+            .iter()
+            .filter(|p| p.tier == ProviderTier::SelfHostedLocal)
+            .collect(),
+        ProviderFilter::Paid => all
+            .iter()
+            .filter(|p| p.tier == ProviderTier::PaidApi)
+            .collect(),
+        ProviderFilter::All => all.iter().collect(),
+    };
+    if !list.iter().any(|p| p.kind == selected) {
+        list.push(provider_info(selected));
+    }
+    list
 }
 
 fn translation(s: &Setup) -> Element<'_, Message> {
@@ -488,6 +621,20 @@ fn translation(s: &Setup) -> Element<'_, Message> {
     ]
     .spacing(12);
     if enabled {
+        let mut filters = row![].spacing(8);
+        for (filter, name) in [
+            (ProviderFilter::Recommended, "Recommended"),
+            (ProviderFilter::Free, "Free (3)"),
+            (ProviderFilter::Local, "Local (3)"),
+            (ProviderFilter::Paid, "Paid (3)"),
+            (ProviderFilter::All, "All (11)"),
+        ] {
+            filters = filters.push(chip(
+                name,
+                s.provider_filter == filter,
+                Some(Message::ProviderFilter(filter)),
+            ));
+        }
         body = body
             .push(notice_with_help(
                 "DQXClarity is an optional third-party tool. Use SimultaneousLaunch so passwords stay in the official launcher.",
@@ -495,12 +642,14 @@ fn translation(s: &Setup) -> Element<'_, Message> {
                 HelpTopic::ClaritySafety,
                 s.expanded_help,
             ))
-            .push(heading("Translation provider", 18))
+            .push(heading("Translation provider", 16))
             .push(
                 text("This saves a preference in DQXPenguin. Select the same provider in DQXClarity.")
+                    .size(13)
                     .color(MUTED),
-            );
-        for provider in all_translation_providers() {
+            )
+            .push(filters.wrap());
+        for provider in filtered_providers(s.provider_filter, s.profile().translation_provider) {
             let tier = match provider.tier {
                 ProviderTier::PaidApi => "Paid API",
                 ProviderTier::FreeApi => "Free API",
@@ -511,13 +660,14 @@ fn translation(s: &Setup) -> Element<'_, Message> {
             body = body.push(choice(
                 column![
                     row![
-                        heading(provider.display_name, 16).width(Fill),
-                        badge(tier, if selected { BLUE } else { SUBTLE })
+                        label(provider.display_name, 14).width(Fill),
+                        badge(tier, if selected { BLUE_LIGHT } else { SUBTLE })
                     ]
+                    .spacing(12)
                     .align_y(Center),
-                    text(provider_notes(provider)).size(15).color(MUTED)
+                    text(provider_notes(provider)).size(13).color(MUTED)
                 ]
-                .spacing(6),
+                .spacing(4),
                 selected,
                 Message::Provider(provider.kind),
             ));
@@ -527,19 +677,23 @@ fn translation(s: &Setup) -> Element<'_, Message> {
 }
 
 fn check(s: &Setup) -> Element<'_, Message> {
-    let mut body = column![].spacing(14);
+    let mut body = column![].spacing(16);
     if let Some(check) = &s.check {
         let report = &check.report;
         let deps = &report.dependencies;
         let engine = if check.engine {
-            status(
+            status_row(
+                Icon::Check,
+                GREEN,
                 "Compatibility Engine",
                 "Available for this game folder.",
                 "Ready",
                 GREEN,
             )
         } else {
-            status(
+            status_row(
+                Icon::Alert,
+                AMBER,
                 "Compatibility Engine",
                 "The selected engine is missing. Install it before running a game installer.",
                 "Missing",
@@ -547,14 +701,18 @@ fn check(s: &Setup) -> Element<'_, Message> {
             )
         };
         let language = if deps.ja_jp_locale {
-            status(
+            status_row(
+                Icon::Check,
+                GREEN,
                 "Japanese Text Support",
                 "Japanese language settings detected.",
                 "Found",
                 GREEN,
             )
         } else {
-            status(
+            status_row(
+                Icon::Alert,
+                AMBER,
                 "Japanese Text Support",
                 "Some characters may display incorrectly.",
                 "Check",
@@ -562,14 +720,18 @@ fn check(s: &Setup) -> Element<'_, Message> {
             )
         };
         let video = if deps.gstreamer.missing.is_empty() {
-            status(
+            status_row(
+                Icon::Check,
+                GREEN,
                 "Cutscene Video Support",
                 "System video components detected.",
                 "Found",
                 GREEN,
             )
         } else {
-            status(
+            status_row(
+                Icon::Alert,
+                AMBER,
                 "Cutscene Video Support",
                 "System support is incomplete or unknown. The engine may supply its own video support.",
                 "Check",
@@ -577,24 +739,58 @@ fn check(s: &Setup) -> Element<'_, Message> {
             )
         };
         let graphics = if deps.multi_gpu_detected {
-            status(
+            status_row(
+                Icon::Alert,
+                AMBER,
                 "Graphics Cards",
-                "Multiple cards found. Check that the game uses the faster one.",
+                "Multiple cards found. You can pick the faster one in Settings.",
                 "Multiple",
                 AMBER,
             )
         } else if deps.gpus.is_empty() {
-            status(
+            status_row(
+                Icon::Info,
+                SUBTLE,
                 "Graphics Cards",
                 "Could not identify a graphics card.",
                 "Unknown",
                 SUBTLE,
             )
         } else {
-            status("Graphics Cards", "One card detected.", "Found", GREEN)
+            status_row(
+                Icon::Check,
+                GREEN,
+                "Graphics Cards",
+                "One card detected.",
+                "Found",
+                GREEN,
+            )
         };
-        body = body.push(card(
-            column![engine, language, video, graphics, folder_checks(s)].spacing(16),
+        let has_system_note = !check.engine
+            || !deps.ja_jp_locale
+            || !deps.gstreamer.missing.is_empty()
+            || deps.multi_gpu_detected;
+        let mut system_card = column![
+            heading("System compatibility", 16),
+            engine,
+            subtle_divider(),
+            language,
+            subtle_divider(),
+            video,
+            subtle_divider(),
+            graphics,
+        ]
+        .spacing(12);
+        if has_system_note {
+            system_card = system_card.push(notice_with_help(
+                "One or more checks need attention — learn what they mean before continuing.",
+                BLUE_LIGHT,
+                HelpTopic::SystemChecks,
+                s.expanded_help,
+            ));
+        }
+        body = body.push(card(system_card)).push(card(
+            column![heading("Selected game folder", 16), folder_checks(s)].spacing(12),
         ));
         if s.details {
             let details = format!(
@@ -610,9 +806,13 @@ fn check(s: &Setup) -> Element<'_, Message> {
                 deps.gpus.join("\n")
             );
             body = body.push(
-                panel(text(details).size(15).color(MUTED), INSET, LINE)
-                    .padding(14)
-                    .width(Fill),
+                panel(
+                    text(details).font(Font::MONOSPACE).size(13).color(MUTED),
+                    INSET,
+                    LINE,
+                )
+                .padding(16)
+                .width(Fill),
             );
         }
     }
@@ -629,7 +829,7 @@ fn check(s: &Setup) -> Element<'_, Message> {
                 false
             )
         ]
-        .spacing(10),
+        .spacing(8),
     )
     .into()
 }
@@ -644,7 +844,7 @@ fn install(s: &Setup) -> Element<'_, Message> {
             false
         )
     ]
-    .spacing(9);
+    .spacing(8);
     let mut hint = "Save your configuration and confirm the game files to finish.";
     match s.edition {
         Edition::Trial if !s.game() => {
@@ -680,15 +880,62 @@ fn install(s: &Setup) -> Element<'_, Message> {
     if s.can_finish() && (s.expansion.is_none() || s.check.as_ref().is_some_and(|c| c.engine)) {
         hint = "Configuration saved and game files detected. You can finish setup.";
     }
+
+    let mut checklist = column![
+        status_row(
+            if s.saved { Icon::Check } else { Icon::Info },
+            if s.saved { GREEN } else { AMBER },
+            "Configuration",
+            if s.saved {
+                "Your preferences are saved."
+            } else {
+                "Save your choices before finishing setup."
+            },
+            if s.saved { "Saved" } else { "Not saved" },
+            if s.saved { GREEN } else { AMBER },
+        ),
+        subtle_divider(),
+        status_row(
+            if s.game() { Icon::Check } else { Icon::Folder },
+            if s.game() { GREEN } else { SUBTLE },
+            "Game files",
+            if s.game() {
+                "Dragon Quest X detected in the selected folder."
+            } else {
+                "Run the trial installer or choose an existing game folder."
+            },
+            if s.game() { "Found" } else { "Needed" },
+            if s.game() { GREEN } else { AMBER },
+        ),
+    ]
+    .spacing(12);
+    if s.profile().clarity_enabled {
+        let provider = provider_info(s.profile().translation_provider);
+        let clarity_ok = s.check.as_ref().is_some_and(|c| c.report.clarity.installed);
+        checklist = checklist.push(subtle_divider()).push(status_row(
+            if clarity_ok { Icon::Check } else { Icon::Info },
+            if clarity_ok { GREEN } else { BLUE_LIGHT },
+            "DQXClarity (Optional)",
+            format!(
+                "Preferred provider: {} · installs separately after game detection.",
+                provider.display_name
+            ),
+            if clarity_ok { "Installed" } else { "Optional" },
+            if clarity_ok { GREEN } else { SUBTLE },
+        ));
+    }
+
     let mut summary = column![
         text(s.profile().prefix_dir.display().to_string())
             .wrapping(text::Wrapping::WordOrGlyph)
             .color(MUTED)
-            .size(15),
+            .size(13),
+        checklist,
+        subtle_divider(),
         actions.wrap(),
-        text(hint).size(15).color(GOLD)
+        text(hint).size(13).color(GOLD)
     ]
-    .spacing(10);
+    .spacing(12);
     let local = match s.edition {
         Edition::Trial if !s.game() => s.trial.as_ref(),
         Edition::Existing => s.expansion.as_ref(),
@@ -696,25 +943,14 @@ fn install(s: &Setup) -> Element<'_, Message> {
     };
     if let Some(path) = local {
         summary = summary.push(
-            text(format!("Selected installer  ·  {}", path.display()))
+            text(format!("Selected installer · {}", path.display()))
                 .wrapping(text::Wrapping::WordOrGlyph)
-                .size(15)
+                .size(13)
                 .color(MUTED),
         );
     }
-    if s.profile().clarity_enabled {
-        let provider = provider_info(s.profile().translation_provider);
-        summary = summary.push(
-            text(format!(
-                "DQXClarity  ·  {}  /  Optional separate install after game detection.",
-                provider.display_name
-            ))
-            .size(15)
-            .color(MUTED),
-        );
-    }
-    column![card(summary), heading("What to Click", 22), guide(s.guide)]
-        .spacing(14)
+    column![card(summary), heading("What to Click", 16), guide(s.guide)]
+        .spacing(16)
         .into()
 }
 
@@ -730,6 +966,7 @@ struct Reference {
     romaji: &'static str,
     meaning: &'static str,
     accent: Color,
+    tag: Option<(&'static str, Color)>,
 }
 
 const fn entry(
@@ -737,12 +974,14 @@ const fn entry(
     romaji: &'static str,
     meaning: &'static str,
     accent: Color,
+    tag: Option<(&'static str, Color)>,
 ) -> Reference {
     Reference {
         japanese,
         romaji,
         meaning,
         accent,
+        tag,
     }
 }
 
@@ -752,33 +991,44 @@ impl Guide {
             entry(
                 "一括インストール",
                 "Ikkatsu Insutōru",
-                "Install All — CLICK THIS. Keep the default install folder.",
+                "Install All — keep the default install folder.",
                 GREEN,
+                Some(("Click this", GREEN)),
             ),
             entry(
                 "一括アンインストール",
                 "Ikkatsu Aninsutōru",
-                "Uninstall All — DO NOT CLICK",
+                "Uninstall All — removes installed game files.",
                 RED,
+                Some(("Do not click", RED)),
             ),
             entry(
                 "インストール済",
                 "Insutōru zumi",
-                "Installed (blue OK)",
-                BLUE,
+                "Installed (blue OK icon).",
+                BLUE_LIGHT,
+                Some(("Done", BLUE_LIGHT)),
             ),
             entry(
                 "インストール中",
                 "Insutōru chū",
-                "Installing (hourglass)",
+                "Installing (hourglass icon).",
                 GOLD,
+                Some(("In progress", GOLD)),
             ),
-            entry("未インストール", "Mi insutōru", "Pending", LINE),
+            entry(
+                "未インストール",
+                "Mi insutōru",
+                "Not yet installed.",
+                LINE,
+                None,
+            ),
             entry(
                 "終了する",
                 "Shūryō suru",
                 "Close / Exit after all versions show OK.",
                 LINE,
+                None,
             ),
         ];
         const LAUNCHER: &[Reference] = &[
@@ -786,41 +1036,58 @@ impl Guide {
                 "バージョンアップ進行状況",
                 "Bājon appu shinkō jōkyō",
                 "Update Progress — expect about 30 GB and one restart as the launcher updates itself.",
-                BLUE,
+                BLUE_LIGHT,
+                None,
             ),
-            entry("コンフィグ", "Konfigu", "Config Tool", LINE),
-            entry("プレイ", "Purei", "Play", GREEN),
-            entry("バージョンアップ", "Bājon appu", "Version Update", LINE),
+            entry("コンフィグ", "Konfigu", "Config Tool.", LINE, None),
+            entry("プレイ", "Purei", "Play.", GREEN, None),
+            entry(
+                "バージョンアップ",
+                "Bājon appu",
+                "Version Update.",
+                LINE,
+                None,
+            ),
             entry(
                 "スクウェア・エニックス アカウントでプレイ",
                 "Sukuwea Enikkusu akaunto de purei",
-                "Play with Square Enix Account (Recommended)",
+                "Play with Square Enix Account.",
                 GREEN,
+                Some(("Recommended", GREEN)),
             ),
             entry(
                 "かんたんプレイ",
                 "Kantan Purei",
                 "Easy Play — local-only character. Deleting the game folder permanently erases unregistered characters.",
                 AMBER,
+                Some(("Local saves", AMBER)),
             ),
         ];
         const CONFIG: &[Reference] = &[
-            entry("画面設定", "Gamen settei", "Display Settings", LINE),
+            entry("画面設定", "Gamen settei", "Display Settings.", LINE, None),
             entry(
                 "仮想フルスクリーン",
                 "Kasō furu sukurīn",
-                "Virtual Fullscreen (Recommended)",
+                "Virtual Fullscreen.",
                 GREEN,
+                Some(("Recommended", GREEN)),
             ),
-            entry("サウンド設定", "Saundo settei", "Audio Settings", LINE),
+            entry(
+                "サウンド設定",
+                "Saundo settei",
+                "Audio Settings.",
+                LINE,
+                None,
+            ),
             entry(
                 "ゲームパッド設定",
                 "Gēmu paddo settei",
-                "Controller Settings",
+                "Controller Settings.",
                 LINE,
+                None,
             ),
-            entry("決定", "Kettei", "Confirm & Save", BLUE),
-            entry("キャンセル", "Kyanseru", "Cancel", LINE),
+            entry("決定", "Kettei", "Confirm & Save.", BLUE_LIGHT, None),
+            entry("キャンセル", "Kyanseru", "Cancel.", LINE, None),
         ];
         match self {
             Self::Installer => INSTALLER,
@@ -832,50 +1099,53 @@ impl Guide {
 
 pub(crate) fn guide(tab: Guide) -> Element<'static, Message> {
     let mut tabs = row![].spacing(8);
-    for (id, label) in [
+    for (id, name) in [
         (Guide::Installer, "1. Installer"),
         (Guide::Launcher, "2. Launcher & Patching"),
         (Guide::Config, "3. Config Tool"),
     ] {
         tabs = tabs.push(choice(
-            heading(label, 15).align_x(Center).width(Fill),
+            label(name, 14).align_x(Center).width(Fill),
             tab == id,
             Message::Guide(id),
         ));
     }
     let title = match tab {
-        Guide::Installer => "インストールランチャー   /   Insutōru ranchā",
+        Guide::Installer => "インストールランチャー · Insutōru ranchā",
         Guide::Launcher => "DQXLauncher",
         Guide::Config => "DQXConfig",
     };
-    let mut body = column![tabs, heading(title, 16).color(GOLD)].spacing(10);
+    let mut body = column![tabs, label(title, 13).color(MUTED)].spacing(8);
     for item in tab.entries() {
-        let label = panel(
+        let jp_pill = panel(
             column![
-                heading(item.japanese, 17).wrapping(text::Wrapping::WordOrGlyph),
-                text(item.romaji).color(MUTED).size(14)
+                label(item.japanese, 14).wrapping(text::Wrapping::WordOrGlyph),
+                text(item.romaji).color(MUTED).size(12)
             ]
-            .spacing(3),
+            .spacing(4),
             INSET,
-            item.accent,
+            LINE,
         )
-        .width(265)
-        .padding([9, 12]);
-        let bg = if item.accent == RED {
-            RED.scale_alpha(0.22)
+        .width(240)
+        .padding([8, 12]);
+        let danger_row = item.accent == RED;
+        let bg = if danger_row {
+            RED.scale_alpha(0.10)
         } else {
             CARD
         };
+        let border = if danger_row { RED } else { LINE };
+        let mut right = row![text(item.meaning).size(14).color(IVORY).width(Fill)]
+            .spacing(12)
+            .align_y(Center)
+            .width(Fill);
+        if let Some((tag_label, tag_color)) = item.tag {
+            right = right.push(badge(tag_label, tag_color));
+        }
         body = body.push(
-            panel(
-                row![label, heading(item.meaning, 16).width(Fill)]
-                    .spacing(16)
-                    .align_y(Center),
-                bg,
-                item.accent,
-            )
-            .padding(10)
-            .width(Fill),
+            panel(row![jp_pill, right].spacing(16).align_y(Center), bg, border)
+                .padding(12)
+                .width(Fill),
         );
     }
     body.into()
@@ -930,6 +1200,42 @@ mod tests {
     }
 
     #[test]
+    fn provider_filter_narrows_choices_and_preserves_selected() {
+        assert_eq!(
+            filtered_providers(
+                ProviderFilter::Recommended,
+                TranslationProviderKind::GoogleFree
+            )
+            .len(),
+            4
+        );
+        assert_eq!(
+            filtered_providers(ProviderFilter::Free, TranslationProviderKind::GoogleFree).len(),
+            3
+        );
+        assert_eq!(
+            filtered_providers(ProviderFilter::Local, TranslationProviderKind::Ollama).len(),
+            3
+        );
+        assert_eq!(
+            filtered_providers(ProviderFilter::Paid, TranslationProviderKind::DeepL).len(),
+            3
+        );
+        assert_eq!(
+            filtered_providers(ProviderFilter::All, TranslationProviderKind::DeepL).len(),
+            11
+        );
+        let with_selected =
+            filtered_providers(ProviderFilter::Recommended, TranslationProviderKind::Yandex);
+        assert_eq!(with_selected.len(), 5);
+        assert!(
+            with_selected
+                .iter()
+                .any(|p| p.kind == TranslationProviderKind::Yandex)
+        );
+    }
+
+    #[test]
     fn references_cover_each_window_and_flag_uninstall_as_dangerous() {
         for (page, labels) in [
             (
@@ -975,7 +1281,7 @@ mod tests {
                 assert!(!item.romaji.is_empty() && !item.meaning.is_empty());
                 if *label == "一括アンインストール" {
                     assert_eq!(item.accent, RED);
-                    assert!(item.meaning.contains("DO NOT CLICK"));
+                    assert_eq!(item.tag, Some(("Do not click", RED)));
                 }
             }
         }

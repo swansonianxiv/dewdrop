@@ -1,5 +1,8 @@
 //! Astoltia Dusk
-use crate::app::Message;
+use crate::{
+    app::Message,
+    views::icons::{self, Icon},
+};
 use iced::{
     Border, Center, Color, Element, Fill, Font, Theme, color, font,
     theme::Palette,
@@ -16,7 +19,8 @@ pub const INSET: Color = color!(0x141C2B);
 pub const HOVER_BG: Color = color!(0x222D40);
 pub const HOVER_LINE: Color = color!(0x425472);
 pub const PRESS_BG: Color = color!(0x101724);
-pub const BLUE: Color = color!(0x2B7FFF);
+pub const BLUE: Color = color!(0x2063D6);
+pub const BLUE_LIGHT: Color = color!(0x4F97FF);
 pub const GOLD: Color = color!(0xD9A441);
 pub const GREEN: Color = color!(0x2F9E66);
 pub const AMBER: Color = color!(0xE0912C);
@@ -101,12 +105,136 @@ pub fn card<'a>(content: impl Into<Element<'a, Message>>) -> Container<'a, Messa
         })
 }
 
-pub fn badge(text_label: &str, accent: Color) -> Container<'_, Message> {
+pub fn badge<'a>(
+    text_label: impl Into<std::borrow::Cow<'a, str>>,
+    accent: Color,
+) -> Container<'a, Message> {
     container(label(text_label, 12).color(IVORY))
         .padding([4, 8])
         .style(move |_| container::Style {
             background: Some(accent.scale_alpha(0.16).into()),
-            border: edge(accent, 6.),
+            border: edge(accent.scale_alpha(0.75), 6.),
+            ..Default::default()
+        })
+}
+
+pub fn sidebar<'a>(content: impl Into<Element<'a, Message>>) -> Container<'a, Message> {
+    container(row![
+        container(content).padding(20).width(Fill).height(Fill),
+        container(space())
+            .width(1)
+            .height(Fill)
+            .style(|_| container::Style {
+                background: Some(LINE.into()),
+                ..Default::default()
+            })
+    ])
+    .width(240)
+    .height(Fill)
+    .style(|_| container::Style {
+        background: Some(INSET.into()),
+        ..Default::default()
+    })
+}
+
+pub fn nav_item<'a>(
+    kind: Icon,
+    text_label: &'a str,
+    selected: bool,
+    msg: Option<Message>,
+) -> Button<'a, Message> {
+    let icon_tint = if selected {
+        BLUE_LIGHT
+    } else if msg.is_some() {
+        MUTED
+    } else {
+        SUBTLE
+    };
+    button(
+        row![icons::icon(kind, icon_tint, 16), label(text_label, 14)]
+            .spacing(12)
+            .align_y(Center),
+    )
+    .padding(12)
+    .width(Fill)
+    .on_press_maybe(msg)
+    .style(move |_, status| {
+        use button::Status::*;
+        let (bg, fg, border_color) = match (status, selected) {
+            (Pressed, _) => (Some(PRESS_BG.into()), IVORY, LINE),
+            (_, true) => (
+                Some(BLUE_LIGHT.scale_alpha(0.14).into()),
+                IVORY,
+                BLUE_LIGHT.scale_alpha(0.45),
+            ),
+            (Hovered, false) => (Some(HOVER_BG.into()), IVORY, Color::TRANSPARENT),
+            (Disabled, false) => (None, SUBTLE, Color::TRANSPARENT),
+            (Active, false) => (None, MUTED, Color::TRANSPARENT),
+        };
+        button::Style {
+            background: bg,
+            text_color: fg,
+            border: edge(border_color, 8.),
+            ..Default::default()
+        }
+    })
+}
+
+pub fn status_row<'a>(
+    kind: Icon,
+    tint: Color,
+    title: &'a str,
+    detail: impl Into<std::borrow::Cow<'a, str>>,
+    badge_label: &'a str,
+    badge_tint: Color,
+) -> Element<'a, Message> {
+    row![
+        icons::icon(kind, tint, 16),
+        column![label(title, 14), text(detail.into()).size(13).color(MUTED)]
+            .spacing(4)
+            .width(Fill),
+        badge(badge_label, badge_tint)
+    ]
+    .spacing(12)
+    .align_y(Center)
+    .into()
+}
+
+pub fn primary_play<'a>(text_label: &'a str, msg: Option<Message>) -> Button<'a, Message> {
+    let icon_tint = if msg.is_some() { IVORY } else { SUBTLE };
+    button(
+        row![
+            icons::icon(Icon::Play, icon_tint, 16),
+            heading(text_label, 16)
+        ]
+        .spacing(8)
+        .align_y(Center),
+    )
+    .padding([12, 20])
+    .on_press_maybe(msg)
+    .style(|_, status| {
+        use button::Status::*;
+        let (bg, fg, line) = match status {
+            Disabled => (INSET, SUBTLE, LINE),
+            Pressed => (color!(0x1A53B8), IVORY, BLUE),
+            Hovered => (color!(0x2B72E8), IVORY, BLUE_LIGHT),
+            Active => (BLUE, IVORY, BLUE),
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: fg,
+            border: edge(line, 8.),
+            ..Default::default()
+        }
+    })
+}
+
+pub fn subtle_divider<'a>() -> Container<'a, Message> {
+    container(space())
+        .width(Fill)
+        .height(1)
+        .style(|_| container::Style {
+            background: Some(LINE.scale_alpha(0.55).into()),
             ..Default::default()
         })
 }
@@ -122,7 +250,7 @@ fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
                 if pressed {
                     PRESS_BG
                 } else if selected {
-                    BLUE.scale_alpha(0.16)
+                    BLUE_LIGHT.scale_alpha(0.14)
                 } else if hovered {
                     HOVER_BG
                 } else {
@@ -132,7 +260,7 @@ fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
             ),
             border: edge(
                 if selected {
-                    BLUE
+                    BLUE_LIGHT
                 } else if hovered || pressed {
                     HOVER_LINE
                 } else {
@@ -183,8 +311,8 @@ pub fn switch<'a>(
     button(
         row![
             column![
-                label(text_label, 15),
-                text(detail.into()).size(14).color(MUTED)
+                label(text_label, 14),
+                text(detail.into()).size(13).color(MUTED)
             ]
             .spacing(4)
             .width(Fill),
@@ -233,7 +361,7 @@ pub fn field<'a>(
         .style(|_, status| {
             use text_input::Status::*;
             let line = match status {
-                Focused { .. } => BLUE,
+                Focused { .. } => BLUE_LIGHT,
                 Hovered => HOVER_LINE,
                 Active | Disabled => LINE,
             };
@@ -243,18 +371,8 @@ pub fn field<'a>(
                 icon: MUTED,
                 placeholder: SUBTLE,
                 value: if status == Disabled { MUTED } else { IVORY },
-                selection: BLUE.scale_alpha(0.4),
+                selection: BLUE_LIGHT.scale_alpha(0.35),
             }
-        })
-}
-
-pub fn divider<'a>() -> Container<'a, Message> {
-    container(space())
-        .width(Fill)
-        .height(1)
-        .style(|_| container::Style {
-            background: Some(LINE.into()),
-            ..Default::default()
         })
 }
 
@@ -281,9 +399,9 @@ pub fn action(text_label: &str, message: Option<Message>, primary: bool) -> Butt
             use button::Status::*;
             let (bg, fg, line) = match (status, primary) {
                 (Disabled, _) => (INSET, SUBTLE, LINE),
-                (Pressed, true) => (color!(0x1D63D4), IVORY, BLUE),
-                (Hovered, true) => (color!(0x4C94FF), color!(0x060F20), BLUE),
-                (_, true) => (BLUE, color!(0x060F20), BLUE),
+                (Pressed, true) => (color!(0x1A53B8), IVORY, BLUE),
+                (Hovered, true) => (color!(0x2B72E8), IVORY, BLUE_LIGHT),
+                (_, true) => (BLUE, IVORY, BLUE),
                 (Pressed, false) => (PRESS_BG, IVORY, HOVER_LINE),
                 (Hovered, false) => (HOVER_BG, IVORY, HOVER_LINE),
                 _ => (CARD, IVORY, LINE),

@@ -183,6 +183,16 @@ impl Job {
 
 type Outcome<T> = std::result::Result<T, Arc<UserError>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProviderFilter {
+    #[default]
+    Recommended,
+    Free,
+    Local,
+    Paid,
+    All,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpTopic {
     EasyPlay,
@@ -190,6 +200,11 @@ pub enum HelpTopic {
     SimultaneousLaunch,
     LanguagePackPlugins,
     SelfUpdate,
+    Gamescope,
+    GpuSelection,
+    ProtonTroubleshooting,
+    MetadataSnapshots,
+    SystemChecks,
 }
 
 impl HelpTopic {
@@ -231,6 +246,43 @@ impl HelpTopic {
                     "Square Enix's DQXBoot normally downloads a launcher update, closes itself, and expects to be reopened once more to finish downloading game patches.",
                 ],
             ),
+            Self::Gamescope => (
+                "What is Gamescope (1280 × 800)?",
+                &[
+                    "Gamescope runs the game inside a nested 1280 × 800 window that keeps scaling and focus predictable on Steam Deck Game Mode and tiling desktops.",
+                    "On a regular desktop monitor you can turn Gamescope off to use native window resolutions or troubleshoot display issues.",
+                ],
+            ),
+            Self::GpuSelection => (
+                "Choosing a graphics card on dual-GPU PCs",
+                &[
+                    "If your PC has both integrated graphics and a dedicated card, click your dedicated GPU chip above to set DRI_PRIME so Linux routes the game to the faster card.",
+                    "DXVK device filter narrows DirectX-to-Vulkan selection by matching part of the GPU name (for example, 9070). Leave both blank to use the system default.",
+                ],
+            ),
+            Self::ProtonTroubleshooting => (
+                "When to use these troubleshooting switches",
+                &[
+                    "Disable Xalia turns off Proton's controller helper overlay if a controller or launcher window hangs on startup.",
+                    "Enable Proton logs writes a detailed compatibility log on your computer for debugging — keep those logs private because they can include local paths.",
+                    "Use WineD3D switches rendering to OpenGL until DQXPenguin closes. It is slower than Vulkan and meant only for diagnosing graphics issues.",
+                ],
+            ),
+            Self::MetadataSnapshots => (
+                "What metadata snapshots include",
+                &[
+                    "Snapshots back up only Windows registry files and compatibility metadata inside this game folder. They are small and fast to restore.",
+                    "They do NOT include game installation files or Easy Play character saves. Take one before switching compatibility engine versions.",
+                ],
+            ),
+            Self::SystemChecks => (
+                "Understanding system compatibility checks",
+                &[
+                    "Japanese Text Support checks for the ja_JP.UTF-8 locale so Japanese filenames and system windows display cleanly.",
+                    "Cutscene Video Support checks system GStreamer libraries. Missing system components do not always block playback because Proton often bundles its own video support.",
+                    "Multiple Graphics Cards means both an integrated and dedicated GPU were found — you can choose which card to use in Settings.",
+                ],
+            ),
         }
     }
 }
@@ -246,6 +298,7 @@ pub enum Message {
     Dismiss,
     ToggleGuide,
     ToggleHelp(HelpTopic),
+    ProviderFilter(ProviderFilter),
     Autorun,
     Advanced,
     Backend(BackendKind),
@@ -323,6 +376,7 @@ pub struct Setup {
     pub standalone_hint: Option<PathBuf>,
     pub picked_matches: Vec<DiscoveredInstall>,
     pub expanded_help: Option<HelpTopic>,
+    pub provider_filter: ProviderFilter,
     pub scanning: bool,
     pub picking: bool,
     pub job: Option<Job>,
@@ -453,6 +507,7 @@ impl Setup {
             standalone_hint: None,
             picked_matches: Vec::new(),
             expanded_help: None,
+            provider_filter: ProviderFilter::Recommended,
             scanning: false,
             picking: false,
             job: None,
@@ -589,6 +644,10 @@ impl Setup {
         self.step == Step::Install && self.saved && self.game() && !self.busy()
     }
 
+    pub fn can_return_home(&self) -> bool {
+        self.saved && self.game() && !self.busy()
+    }
+
     fn scan(&mut self) -> Task<Message> {
         self.disarm();
         self.scanning = true;
@@ -694,6 +753,7 @@ impl Setup {
             M::ToggleHelp(topic) => {
                 self.expanded_help = (self.expanded_help != Some(topic)).then_some(topic);
             }
+            M::ProviderFilter(filter) => self.provider_filter = filter,
             M::Dismiss => {
                 self.error = None;
                 self.notice = None;
@@ -1614,7 +1674,11 @@ mod tests {
         let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 16.into());
         #[cfg(feature = "wgpu")]
         let renderer = iced::Renderer::Secondary(renderer);
-        for size in [Size::new(960., 640.), Size::new(1280., 800.)] {
+        for size in [
+            Size::new(960., 640.),
+            Size::new(1280., 800.),
+            Size::new(1600., 900.),
+        ] {
             for screen in [
                 Screen::Wizard,
                 Screen::Home,
@@ -1694,6 +1758,21 @@ mod tests {
     fn help_topics_toggle_collapse_and_clear_on_screen_change() {
         let (_tmp, _, mut s) = fixture();
         assert!(s.expanded_help.is_none());
+        for topic in [
+            HelpTopic::EasyPlay,
+            HelpTopic::ClaritySafety,
+            HelpTopic::SimultaneousLaunch,
+            HelpTopic::LanguagePackPlugins,
+            HelpTopic::SelfUpdate,
+            HelpTopic::Gamescope,
+            HelpTopic::GpuSelection,
+            HelpTopic::ProtonTroubleshooting,
+            HelpTopic::MetadataSnapshots,
+            HelpTopic::SystemChecks,
+        ] {
+            let (title, lines) = topic.content();
+            assert!(!title.is_empty() && !lines.is_empty());
+        }
         let (title, lines) = HelpTopic::EasyPlay.content();
         let joined = lines.join(" ");
         assert!(title.contains("Easy Play") && joined.contains("link/register"));
@@ -1706,5 +1785,251 @@ mod tests {
         let _ = s.update(Message::ToggleHelp(HelpTopic::EasyPlay));
         let _ = s.update(Message::Screen(Screen::Settings));
         assert!(s.expanded_help.is_none());
+    }
+
+    #[test]
+    fn provider_filter_does_not_dirty_saved_and_return_home_requires_saved_game() {
+        let (_tmp, _, mut s) = fixture();
+        s.saved = true;
+        assert!(!s.can_return_home());
+        let _ = s.update(Message::ProviderFilter(ProviderFilter::Local));
+        assert_eq!(s.provider_filter, ProviderFilter::Local);
+        assert!(s.saved);
+        game_files(&s.profile().prefix_dir);
+        s.check = Some(fake_check(&s));
+        assert!(s.can_return_home());
+        s.saved = false;
+        assert!(!s.can_return_home());
+        s.saved = true;
+        s.scanning = true;
+        assert!(!s.can_return_home());
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    #[test]
+    #[ignore]
+    fn render_ui_audit_snapshots() {
+        use iced::{
+            Font, Rectangle, Size,
+            advanced::{layout::Limits, renderer as iced_renderer, widget::Tree},
+            mouse,
+        };
+        use std::io::Write;
+
+        let Some(out_dir) = std::env::var_os("DQXPENGUIN_SNAPSHOT_DIR") else {
+            return;
+        };
+        let out_dir = PathBuf::from(out_dir);
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let render_one = |name: &str, state: &Setup| {
+            let size = Size::new(1280., 800.);
+            let bounds = Rectangle::with_size(size);
+            let viewport =
+                iced_tiny_skia::graphics::Viewport::with_physical_size(Size::new(1280, 800), 1.0);
+            let theme = crate::theme::dusk();
+            let style = iced_renderer::Style {
+                text_color: crate::theme::IVORY,
+            };
+            #[cfg(feature = "wgpu")]
+            let mut renderer =
+                iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, 14.into()));
+            #[cfg(not(feature = "wgpu"))]
+            let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 14.into());
+            let app = App::Ready(Box::new(state.clone()));
+            let mut view = app.view();
+            let mut tree = Tree::new(view.as_widget());
+            let layout =
+                view.as_widget_mut()
+                    .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, size));
+            let mut messages = Vec::new();
+            let mut shell = iced::advanced::Shell::new(&mut messages);
+            view.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(iced::window::Event::RedrawRequested(
+                    std::time::Instant::now(),
+                )),
+                iced::advanced::Layout::new(&layout),
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut shell,
+                &bounds,
+            );
+            view.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &theme,
+                &style,
+                iced::advanced::Layout::new(&layout),
+                mouse::Cursor::Unavailable,
+                &bounds,
+            );
+            #[cfg(feature = "wgpu")]
+            let rgba = match &mut renderer {
+                iced::Renderer::Secondary(tiny) => iced_tiny_skia::window::compositor::screenshot(
+                    tiny,
+                    &viewport,
+                    crate::theme::CANVAS,
+                ),
+                _ => panic!("expected tiny-skia renderer"),
+            };
+            #[cfg(not(feature = "wgpu"))]
+            let rgba = iced_tiny_skia::window::compositor::screenshot(
+                &mut renderer,
+                &viewport,
+                crate::theme::CANVAS,
+            );
+            let mut file = fs::File::create(out_dir.join(format!("{name}.ppm"))).unwrap();
+            writeln!(file, "P6\n1280 800\n255").unwrap();
+            let mut rgb = Vec::with_capacity(1280 * 800 * 3);
+            for px in rgba.as_chunks::<4>().0 {
+                rgb.extend_from_slice(&px[..3]);
+            }
+            file.write_all(&rgb).unwrap();
+        };
+
+        let (tmp, _, base) = fixture();
+        let alt = tmp.path().join("detected-prefix");
+        game_files(&alt);
+        let alt_install = detect_dqx_in_prefix(&alt).unwrap().unwrap();
+        let discovered = vec![DiscoveredInstall {
+            prefix_dir: alt,
+            installation: alt_install,
+            easy_play_detected: true,
+        }];
+
+        // Wizard Step 1: auto-discovered install promoted above default empty folder.
+        let mut s1 = base.clone();
+        s1.screen = Screen::Wizard;
+        s1.step = Step::Folder;
+        let mut c1 = fake_check(&s1);
+        Arc::get_mut(&mut c1).unwrap().discovered = discovered.clone();
+        Arc::get_mut(&mut c1)
+            .unwrap()
+            .report
+            .dependencies
+            .disk_status = DiskSpaceStatus::Sufficient;
+        Arc::get_mut(&mut c1)
+            .unwrap()
+            .report
+            .dependencies
+            .available_disk_bytes = Some(866 * (1u64 << 30));
+        s1.check = Some(c1);
+        render_one("wizard_step1_detected", &s1);
+
+        // Wizard Step 3: English enabled with Recommended provider filter.
+        let mut s3 = s1.clone();
+        s3.step = Step::Translation;
+        s3.edit().clarity_enabled = true;
+        s3.provider_filter = ProviderFilter::Recommended;
+        render_one("wizard_step3_translation", &s3);
+
+        // Wizard Step 4: split System compatibility and Game folder cards.
+        let mut s4 = s1.clone();
+        s4.step = Step::Check;
+        let mut c4 = fake_check(&s4);
+        {
+            let inner = Arc::get_mut(&mut c4).unwrap();
+            inner.discovered = discovered.clone();
+            inner.report.dependencies.multi_gpu_detected = true;
+            inner.report.dependencies.ja_jp_locale = true;
+            inner.report.dependencies.disk_status = DiskSpaceStatus::Sufficient;
+            inner.report.dependencies.available_disk_bytes = Some(866 * (1u64 << 30));
+            inner.report.dependencies.gpus = vec![
+                "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] (rev c0)".into(),
+                "0f:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Raphael (rev c1)".into(),
+            ];
+        }
+        s4.check = Some(c4);
+        render_one("wizard_step4_check", &s4);
+
+        // Wizard Step 5: upgraded Japanese Button Guide.
+        let mut s5 = s1.clone();
+        game_files(&s5.profile().prefix_dir);
+        s5.saved = true;
+        s5.step = Step::Install;
+        s5.check = Some(fake_check(&s5));
+        s5.guide = Guide::Installer;
+        render_one("wizard_step5_guide", &s5);
+
+        // Prepare realistic game-present state for main screens.
+        let mut main = base.clone();
+        game_files(&main.profile().prefix_dir);
+        let saves_dir = main
+            .profile()
+            .prefix_dir
+            .join("drive_c/users/player/Documents/My Games/DRAGON QUEST X");
+        fs::create_dir_all(&saves_dir).unwrap();
+        fs::write(saves_dir.join("save0"), b"local").unwrap();
+        main.saved = true;
+        let mut mc = fake_check(&main);
+        {
+            let r = &mut Arc::get_mut(&mut mc).unwrap().report;
+            r.ready_for_japanese_play = true;
+            r.ready_for_english_play = true;
+            r.clarity.installed = true;
+            r.clarity.version_update = Some("2.4.1".into());
+            r.dependencies.multi_gpu_detected = true;
+            r.dependencies.gamescope = Some(PathBuf::from("/usr/bin/gamescope"));
+            r.dependencies.gpus = vec![
+                "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] (rev c0)".into(),
+                "0f:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Raphael (rev c1)".into(),
+            ];
+            Arc::get_mut(&mut mc).unwrap().discovered = discovered;
+        }
+        main.check = Some(mc);
+
+        // Home (English enabled + Easy Play Learn more expanded).
+        let mut home_en = main.clone();
+        home_en.screen = Screen::Home;
+        home_en
+            .config
+            .profiles
+            .get_mut("default")
+            .unwrap()
+            .clarity_enabled = true;
+        home_en.expanded_help = Some(HelpTopic::EasyPlay);
+        render_one("home_english", &home_en);
+
+        // Home (Japanese-only hero + compact English opt-in card).
+        let mut home_jp = main.clone();
+        home_jp.screen = Screen::Home;
+        home_jp
+            .config
+            .profiles
+            .get_mut("default")
+            .unwrap()
+            .clarity_enabled = false;
+        render_one("home_japanese", &home_jp);
+
+        // Settings (friendly GPU names, provider note, Gamescope help).
+        let mut settings = main.clone();
+        settings.screen = Screen::Settings;
+        settings
+            .config
+            .profiles
+            .get_mut("default")
+            .unwrap()
+            .clarity_enabled = true;
+        settings
+            .config
+            .profiles
+            .get_mut("default")
+            .unwrap()
+            .translation_provider = TranslationProviderKind::Ollama;
+        settings.expanded_help = Some(HelpTopic::Gamescope);
+        render_one("settings", &settings);
+
+        // Diagnostics empty state.
+        let mut diag = main.clone();
+        diag.screen = Screen::Diagnostics;
+        diag.preview = None;
+        render_one("diagnostics_empty", &diag);
+
+        // Uninstall with Easy Play warning + scope summary.
+        let mut uninstall = main.clone();
+        uninstall.screen = Screen::Uninstall;
+        render_one("uninstall", &uninstall);
     }
 }

@@ -1,3 +1,4 @@
+use super::icons::{self, Icon};
 use crate::{
     app::{Job, Message, Picker, Setup},
     theme::*,
@@ -13,7 +14,7 @@ use dqxpenguin_core::{
     runtime::{ProcessRunner, RuntimeState},
 };
 use iced::{
-    Element, Fill, Font,
+    Center, Element, Fill, Font,
     widget::{column, row, space, text},
 };
 
@@ -47,16 +48,24 @@ impl Preview {
 }
 
 pub fn view(s: &Setup) -> Element<'_, Message> {
-    let tab = |label, format| {
+    let tab = |name, format| {
         chip(
-            label,
+            name,
             s.format == format,
             (!s.busy()).then_some(Message::Format(format)),
         )
     };
-    let notice = "Review before sharing. This report includes hardware, software versions and whether local saves exist. It excludes login details, cookies and logs. Nothing is uploaded.";
+    let notice = "Review before sharing. This report includes hardware, software versions, and whether local saves exist. Nothing is uploaded automatically.";
     let mut body = column![
-        callout(text(notice), BLUE),
+        callout(
+            row![
+                icons::icon(Icon::Shield, BLUE_LIGHT, 16),
+                text(notice).size(13).color(IVORY).width(Fill),
+            ]
+            .spacing(12)
+            .align_y(Center),
+            BLUE_LIGHT,
+        ),
         row![
             action("Generate / Refresh Preview", s.start(Job::Preview), true),
             space().width(Fill),
@@ -69,23 +78,82 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 false
             )
         ]
-        .align_y(iced::Center)
+        .align_y(Center)
         .spacing(8)
     ]
     .spacing(16);
+
     if let Some(preview) = &s.preview {
-        body = body.push(
-            panel(
-                text(preview.contents(s.format))
-                    .font(Font::MONOSPACE)
-                    .size(14)
-                    .wrapping(text::Wrapping::WordOrGlyph),
-                INSET,
-                LINE,
-            )
-            .padding(16)
-            .width(Fill),
-        );
+        let contents = preview.contents(s.format);
+        let fmt_name = match s.format {
+            Format::Text => "Text",
+            Format::Json => "JSON",
+        };
+        let line_count = contents.lines().count();
+        body = body
+            .push(label(format!("Preview — {fmt_name} ({line_count} lines)"), 13).color(MUTED))
+            .push(
+                panel(
+                    text(contents)
+                        .font(Font::MONOSPACE)
+                        .size(13)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    INSET,
+                    LINE,
+                )
+                .padding(16)
+                .width(Fill),
+            );
+    } else {
+        let bullet_list = |title, kind, tint, items: &[&str]| {
+            let mut col = column![
+                row![icons::icon(kind, tint, 16), heading(title, 16)]
+                    .spacing(8)
+                    .align_y(Center)
+            ]
+            .spacing(8)
+            .width(Fill);
+            for item in items {
+                col = col.push(text(format!("• {item}")).size(13).color(MUTED));
+            }
+            col
+        };
+        body = body.push(card(
+            column![
+                row![
+                    bullet_list(
+                        "Included in report",
+                        Icon::Check,
+                        GREEN,
+                        &[
+                            "Linux OS and graphics hardware",
+                            "Compatibility engine and versions",
+                            "Game and DQXClarity install status",
+                            "Sanitized error categories and exit codes",
+                            "Easy Play save count only",
+                        ],
+                    ),
+                    bullet_list(
+                        "Never included",
+                        Icon::Shield,
+                        BLUE_LIGHT,
+                        &[
+                            "Square Enix logins or passwords",
+                            "DQXClarity API keys or user_settings.ini",
+                            "Cookies, tokens, or IP addresses",
+                            "Home paths or Linux username",
+                            "Raw Proton logs",
+                        ],
+                    ),
+                ]
+                .spacing(24),
+                subtle_divider(),
+                text("Click Generate / Refresh Preview above to review the exact report before saving.")
+                    .size(13)
+                    .color(MUTED),
+            ]
+            .spacing(16),
+        ));
     }
     body.into()
 }
