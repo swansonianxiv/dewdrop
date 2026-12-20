@@ -105,21 +105,21 @@
 - **Scope:** MVU `iced 0.14` app (`wgpu` + `tiny-skia` software fallback), Astoltia Dusk theme, 1280×800 responsive layout (`960×640` min), 5-step first-run wizard including an **inline English "What to Click" guide** translating key Japanese installer, `DQXConfig`, and `DQXLauncher` buttons.
 - **Acceptance Criteria:** **PASS (headless)** — 108 passed, 0 failed, 1 ignored (incl. 12 GUI & `iced_tiny_skia` 960×640/1280×800 layout tests), 0 Clippy warnings, software-only `tiny-skia` check passing, minimal 4-lib `ldd` linkage. *(`[UNTESTED]`: live desktop rendering, `<250 ms` startup timing, file dialogs, and interactive walkthrough.)*
 
-### T-012 — Main Play / Update / Expansion / Clarity / Advanced / Uninstall Views *(IN PROGRESS on GPT-6.3 Astra)*
+### T-012 — Main Play / Update / Expansion / Clarity / Advanced / Uninstall Views *(`[EXPERIMENTALLY VERIFIED]` headless `986b44c`; live UI `[UNTESTED]`)*
 - **Track:** Native Launcher UI
 - **Recommended Owner:** GPT-6.3 Astra (`implementation`)
 - **Depends On:** T-011, T-010
 - **Owned Files:** `crates/dqxpenguin-gui/src/{main.rs,theme.rs,app.rs,views/{mod.rs,wizard.rs,errors.rs,home.rs,settings.rs,diagnostics.rs,uninstall.rs}}`
 - **Scope:** One-click **Play** (English / Plain JP), **Update Game**, **Install Expansion**, Clarity install/update & read-only `.clpk` status (with ToS + plaintext `DirectLogin` warnings), plain-English error mapper, Advanced drawer (backend/runtime switch & rollback, `PROTON_USE_XALIA=0`, `PROTON_LOG=1`, `PROTON_USE_WINED3D=1`, snapshots, cache cleanup), diagnostics preview/save, safe uninstall dialog w/ Easy Play guard.
-- **Acceptance Criteria:** Pending T-012 completion and user morning interactive walkthrough.
+- **Acceptance Criteria:** **PASS (headless)** — **117 passed, 0 failed, 1 ignored** across 5× stress runs after `PrefixLock` fix `73033de` (incl. 21/21 GUI tests, software-only `tiny-skia`, and 5-screen `960×640`/`1280×800` layout checks), 0 Clippy warnings. *(`[UNTESTED]`: live interactive walkthrough, downloads/installs/gameplay, and live translation.)*
 
-### T-013 — GitHub Releases Tarball & AppImage Packaging Pipeline *(`[EXPERIMENTALLY VERIFIED]` static `11b5a22`/`eb1f70e`; AppImage exec `[UNTESTED]`)*
+### T-013 — GitHub Releases Tarball & AppImage Packaging Pipeline *(`[EXPERIMENTALLY VERIFIED]` CachyOS non-FUSE `11b5a22`/`eb1f70e`/`aa551d4`; Ubuntu VM & GUI exec `[UNTESTED]`)*
 - **Track:** Packaging & Distribution
 - **Recommended Owner:** Orchestrator (`implementation`)
 - **Depends On:** T-012
 - **Owned Files:** `.github/workflows/release.yml`, `packaging/appimage/{AppRun,build_appimage.sh}`, `packaging/dqxpenguin.desktop`, `packaging/README.md`, `assets/icon.svg`
-- **Scope:** Builds release tarball + AppImage (with pinned `appimagetool 1.9.1` SHA-256 & `SHA256SUMS.txt`), desktop entry + Astoltia Dusk SVG icon, checks host Python 3.10+ for UMU zipapp fallback, runs workspace tests & `ldd` before packaging.
-- **Acceptance Criteria:** **PASS (static)** — `sh -n`, `bash -n`, `desktop-file-validate`, `yaml.safe_load`, Python 3.10+ version extraction regex, `rsvg-convert` 256×256 RGBA PNG, and `AppRun` `APPIMAGE_ORIG_LD_LIBRARY_PATH` + missing/older Python 3.10+ warning branches verified. *(`[UNTESTED]`: `appimagetool` execution, CachyOS/Ubuntu VM FUSE and `--appimage-extract-and-run` launches.)*
+- **Scope:** Builds release tarball + AppImage (pinned `appimagetool 1.9.1` & `type2-runtime 20251108` SHA-256, `SHA256SUMS.txt`), desktop entry + Astoltia Dusk SVG icon, checks host Python 3.10+ for UMU zipapp fallback, runs workspace tests & `ldd` before packaging.
+- **Acceptance Criteria:** **PASS (CachyOS release tarball + AppImage non-FUSE CLI)** — `cargo build --release --locked --workspace` (5.1M CLI, 16M GUI, 4-lib `ldd`), **9.4M** tarball & **9.6M** AppImage built cleanly; `--appimage-extract` CLI `--version` and leak-free read-only `diagnostics preview` verified. *(`[UNTESTED]`: GitHub-hosted CI run, FUSE AppImage GUI launch, and Ubuntu VM.)*
 
 ---
 

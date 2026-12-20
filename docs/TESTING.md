@@ -1,7 +1,7 @@
 # Testing & Validation Strategy — DQXPenguin
 
 **Document status:** Planning baseline (December 19, 2026)  
-**Current test execution count:** **Host check (`T-001`) and base DQX Stages S1–S4 (`T-002`) `[EXPERIMENTALLY VERIFIED]` PASS on 2026-12-19** using `umu-run 1.4.3` + `cachyos-11.0-20261204-slr` (CachyOS `x86_64`, AMD RX 9070 XT dGPU, US trial account, no VPN — see [`docs/poc-results/M0a-base-dqx.md`](poc-results/M0a-base-dqx.md)). **M1 (`c8d725f`), `T-010` (`9a8dbbc`), `T-011` headless (`d09fa93`), and `T-013` static/AppDir dry-run (`11b5a22`/`eb1f70e`) `[EXPERIMENTALLY VERIFIED]`** (108 workspace tests passing at `d09fa93`). **T-012** is in progress; live GUI walkthrough, AppImage execution, Stages **S5–S8** (`T-003`), S9–S10, and alternate runtimes remain `[UNTESTED]`.
+**Current test execution count:** **Host check (`T-001`) and base DQX Stages S1–S4 (`T-002`) `[EXPERIMENTALLY VERIFIED]` PASS on 2026-12-19** using `umu-run 1.4.3` + `cachyos-11.0-20261204-slr` (CachyOS `x86_64`, AMD RX 9070 XT dGPU, US trial account, no VPN — see [`docs/poc-results/M0a-base-dqx.md`](poc-results/M0a-base-dqx.md)). **M1 (`c8d725f`) and M2 (`T-010` `9a8dbbc`, `T-011` `d09fa93`, `T-012` `986b44c`, `T-013` `11b5a22`/`eb1f70e`/`aa551d4`, `PrefixLock` fix `73033de`) `[EXPERIMENTALLY VERIFIED]` headless & packaging** (`117 passed, 0 failed, 1 ignored` across 5× stress runs, 21/21 GUI & software-only `tiny-skia`, 9.4M tarball & 9.6M AppImage non-FUSE extract/CLI verified). Live GUI walkthrough, `<250 ms` startup timing, FUSE AppImage GUI exec, Ubuntu VM, real Steam Deck, Stages **S5–S8** (`T-003`), S9–S10, and alternate runtimes remain `[UNTESTED]`.
 
 ---
 

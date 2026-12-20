@@ -8,7 +8,7 @@ Read this file and the relevant docs in [`docs/`](docs/) before making any plan 
 
 **DQXPenguin** is an open-source native Linux compatibility launcher enabling English-speaking Linux and Steam Deck users to install, configure, update, and play *Dragon Quest X Online* (with optional `dqxclarity` English translation) as smoothly as XIVLauncher — without requiring users to touch Wine, Proton, Winetricks, Protontricks, env vars, or a terminal.
 
-**Current phase:** **M0a + Milestone 1 (`c8d725f`), `T-010` (`9a8dbbc`), and `T-011` `dqxpenguin-gui` (`iced 0.14`) Shell, Theme & First-Run Wizard COMPLETE & VERIFIED (`108/108` workspace tests passing incl. 12 GUI & `iced_tiny_skia` 960×640/1280×800 layout tests, 0 Clippy warnings, `#![forbid(unsafe_code)]`, software-only `tiny-skia` check passing, minimal 4-lib linkage verified). Milestone 2 (`T-012`–`T-013`) is ACTIVE & USER-APPROVED. Deferred `T-003` live Clarity translation testing and live interactive GUI walkthrough remain pending.**
+**Current phase:** **M0a + M1 (`c8d725f`) and Milestone 2 (`T-010` `9a8dbbc`, `T-011` `d09fa93`, `T-012` `986b44c`, `T-013` `11b5a22`/`eb1f70e`/`aa551d4`, `PrefixLock` fix `73033de`) COMPLETE & HEADLESS/PACKAGING-VERIFIED (`117 passed, 0 failed, 1 ignored` across 5× stress runs, 21/21 GUI & software-only `tiny-skia` tests, 0 Clippy warnings, `#![forbid(unsafe_code)]`, 5.1M CLI / 16M GUI release binaries with 4-lib `ldd` linkage, 9.4M tarball & 9.6M AppImage non-FUSE extract/CLI verified). Ready for morning interactive GUI test; live GUI window/file-dialogs, `<250 ms` startup timing, Ubuntu VM, real Steam Deck, and deferred `T-003` live Clarity translation remain `[UNTESTED]`.**
 
 ---
 

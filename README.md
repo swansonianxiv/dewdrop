@@ -8,8 +8,8 @@ Open-source native Linux compatibility launcher for *Dragon Quest X Online* (wit
 
 - **M0a — Base DQX PoC (`[EXPERIMENTALLY VERIFIED]`):** Free Trial V1–V4.4 installed, patched (`8.1.347803.1 / 1.6.97629.0`), played opening cutscene with audio, and ran in a playable 3D zone on CachyOS `x86_64` + AMD RX 9070 XT (`umu-run 1.4.3` + `cachyos-11.0-20261204-slr`). See [M0a-base-dqx.md](docs/poc-results/M0a-base-dqx.md).
 - **M1 — Headless Core & CLI (`[EXPERIMENTALLY VERIFIED]`):** Runtime catalog/installer with SHA-256/512 checks & rollback, UMU + System Wine backends, prefix deps/snapshots, official DQX detector & installer coordinator, isolated `ClarityManager` + read-only `.clpk` inspector, `GameSessionSupervisor`, and full CLI.
-- **M2 — Native GUI & Packaging (in progress):** Privacy-safe allowlist diagnostics (`T-010`), `iced 0.14` shell/theme & 5-step First-Run Wizard with inline English "What to Click" guide for Japanese dialogs (`T-011`), tarball/AppImage release workflow (`T-013`), and main Play/Settings/Diagnostics/Uninstall views (`T-012`).
-- **`[UNTESTED]`:** Live DQXClarity translation (`T-003`), interactive desktop GUI walkthrough, AppImage execution with/without FUSE, Ubuntu/Fedora matrices, and real Steam Deck hardware.
+- **M2 — Native GUI & Packaging (`[EXPERIMENTALLY VERIFIED]` headless & packaging):** Privacy-safe allowlist diagnostics (`T-010`), `iced 0.14` shell/theme & 5-step First-Run Wizard with inline English "What to Click" guide (`T-011`), Home/Settings/Diagnostics/Uninstall views (`T-012`), and pinned tarball/AppImage release workflow (`T-013`). **117 passed, 0 failed, 1 ignored** across 5× stress runs (incl. 21/21 GUI & software-only `tiny-skia` tests), **9.4M** tarball & **9.6M** AppImage non-FUSE extract + leak-free `diagnostics preview` verified.
+- **`[UNTESTED]`:** Live DQXClarity translation (`T-003`), interactive desktop GUI walkthrough, `<250 ms` startup timing, FUSE AppImage mount & GUI launch, Ubuntu/Fedora matrices, and real Steam Deck hardware.
 
 ## Quickstart
 
