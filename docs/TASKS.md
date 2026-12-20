@@ -89,37 +89,37 @@
 
 ## Milestone 2 — MVP Native GUI (`dqxpenguin-gui`, `iced`) & Alpha Distribution
 
-### T-010 — Privacy-Safe Diagnostics & Allowlist Exporter
+### T-010 — Privacy-Safe Diagnostics & Allowlist Exporter *(`[EXPERIMENTALLY VERIFIED]` COMPLETE `9a8dbbc`)*
 - **Track:** Testing & Reliability
 - **Recommended Owner:** GPT-6.3 Astra (`implementation`)
 - **Depends On:** T-009
-- **Owned Files:** `crates/dqxpenguin-core/src/diagnostics/{mod.rs,redact.rs}`
+- **Owned Files:** `crates/dqxpenguin-core/src/diagnostics/{mod.rs,redact.rs}`, `crates/dqxpenguin-cli/src/{main.rs,commands.rs}`
 - **Scope:** Allowlist-based report generator (version, runtime, OS/kernel/GPU, WoW64 mode, dep checks, error codes, disk category); preview model; automated synthetic-secret redaction test suite (zero paths, usernames, IDs, keys, IPs, `user_settings.ini`, cookies).
-- **Acceptance Criteria:** 100% synthetic secret patterns stripped; deterministic JSON/text export.
+- **Acceptance Criteria:** **PASS** — 96 passed, 0 failed, 1 ignored (`live_pipe_and_registry`); synthetic-secret redaction, determinism, Linux `inotify`, and `0600` atomic export tests passed; read-only live M0a `diagnostics preview` (`--json` & text) verified zero sensitive leaks.
 
-### T-011 — `dqxpenguin-gui` (`iced`) Shell, Theme & First-Run Wizard
+### T-011 — `dqxpenguin-gui` (`iced`) Shell, Theme & First-Run Wizard *(`[EXPERIMENTALLY VERIFIED]` headless `d09fa93`; live UI `[UNTESTED]`)*
 - **Track:** Native Launcher UI
 - **Recommended Owner:** GPT-6.3 Astra (`implementation`)
 - **Depends On:** T-009
-- **Owned Files:** `crates/dqxpenguin-gui/src/{main.rs,app.rs,theme.rs,views/wizard.rs}`
-- **Scope:** MVU `iced` app (`tiny-skia` fallback verified), clean non-generic theme, 1280×800 responsive layout, first-run wizard (Install Dir → Trial vs. Existing/Expansion → English Translation On/Off → Pre-flight → Progress) including an **inline English "What to Click" guide** translating key Japanese installer, `DQXConfig`, and `DQXLauncher` buttons.
-- **Acceptance Criteria:** Launches in <250 ms; zero terminal/Wine jargon on main wizard screens; passes `clippy` and manual walkthrough.
+- **Owned Files:** `Cargo.toml`, `Cargo.lock`, `crates/dqxpenguin-gui/{Cargo.toml,src/{main.rs,app.rs,theme.rs,views/{mod.rs,wizard.rs}}}`
+- **Scope:** MVU `iced 0.14` app (`wgpu` + `tiny-skia` software fallback), Astoltia Dusk theme, 1280×800 responsive layout (`960×640` min), 5-step first-run wizard including an **inline English "What to Click" guide** translating key Japanese installer, `DQXConfig`, and `DQXLauncher` buttons.
+- **Acceptance Criteria:** **PASS (headless)** — 108 passed, 0 failed, 1 ignored (incl. 12 GUI & `iced_tiny_skia` 960×640/1280×800 layout tests), 0 Clippy warnings, software-only `tiny-skia` check passing, minimal 4-lib `ldd` linkage. *(`[UNTESTED]`: live desktop rendering, `<250 ms` startup timing, file dialogs, and interactive walkthrough.)*
 
-### T-012 — Main Play / Update / Expansion / Clarity / Advanced / Uninstall Views
+### T-012 — Main Play / Update / Expansion / Clarity / Advanced / Uninstall Views *(IN PROGRESS on GPT-6.3 Astra)*
 - **Track:** Native Launcher UI
 - **Recommended Owner:** GPT-6.3 Astra (`implementation`)
 - **Depends On:** T-011, T-010
-- **Owned Files:** `crates/dqxpenguin-gui/src/views/{home.rs,settings.rs,errors.rs}`
-- **Scope:** One-click **Play** (English / Plain JP), **Update Game**, **Install Expansion**, Clarity install/update status (with ToS + plaintext `DirectLogin` warnings), plain-English error mapper, Advanced drawer (backend/runtime switch, `PROTON_USE_XALIA=0`, `PROTON_LOG=1`), safe uninstall dialog w/ Easy Play guard.
-- **Acceptance Criteria:** Non-technical tester completes clean install → patch → English gameplay without terminal commands.
+- **Owned Files:** `crates/dqxpenguin-gui/src/{main.rs,theme.rs,app.rs,views/{mod.rs,wizard.rs,errors.rs,home.rs,settings.rs,diagnostics.rs,uninstall.rs}}`
+- **Scope:** One-click **Play** (English / Plain JP), **Update Game**, **Install Expansion**, Clarity install/update & read-only `.clpk` status (with ToS + plaintext `DirectLogin` warnings), plain-English error mapper, Advanced drawer (backend/runtime switch & rollback, `PROTON_USE_XALIA=0`, `PROTON_LOG=1`, `PROTON_USE_WINED3D=1`, snapshots, cache cleanup), diagnostics preview/save, safe uninstall dialog w/ Easy Play guard.
+- **Acceptance Criteria:** Pending T-012 completion and user morning interactive walkthrough.
 
-### T-013 — GitHub Releases Tarball & AppImage Packaging Pipeline
+### T-013 — GitHub Releases Tarball & AppImage Packaging Pipeline *(`[EXPERIMENTALLY VERIFIED]` static `11b5a22`/`eb1f70e`; AppImage exec `[UNTESTED]`)*
 - **Track:** Packaging & Distribution
-- **Recommended Owner:** GPT-6.3 Astra (`implementation`)
+- **Recommended Owner:** Orchestrator (`implementation`)
 - **Depends On:** T-012
-- **Owned Files:** `.github/workflows/release.yml`, `packaging/appimage/`, `packaging/dqxpenguin.desktop`
-- **Scope:** Builds release tarball + AppImage (with SHA-256 sums), desktop entry + icon (`assets/icon.svg`), checks host Python 3.10+ for UMU zipapp fallback.
-- **Acceptance Criteria:** Verified clean launch on CachyOS and Ubuntu VM both with and without FUSE (`--appimage-extract-and-run`).
+- **Owned Files:** `.github/workflows/release.yml`, `packaging/appimage/{AppRun,build_appimage.sh}`, `packaging/dqxpenguin.desktop`, `packaging/README.md`, `assets/icon.svg`
+- **Scope:** Builds release tarball + AppImage (with pinned `appimagetool 1.9.1` SHA-256 & `SHA256SUMS.txt`), desktop entry + Astoltia Dusk SVG icon, checks host Python 3.10+ for UMU zipapp fallback, runs workspace tests & `ldd` before packaging.
+- **Acceptance Criteria:** **PASS (static)** — `sh -n`, `bash -n`, `desktop-file-validate`, `yaml.safe_load`, Python 3.10+ version extraction regex, `rsvg-convert` 256×256 RGBA PNG, and `AppRun` `APPIMAGE_ORIG_LD_LIBRARY_PATH` + missing/older Python 3.10+ warning branches verified. *(`[UNTESTED]`: `appimagetool` execution, CachyOS/Ubuntu VM FUSE and `--appimage-extract-and-run` launches.)*
 
 ---
 
