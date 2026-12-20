@@ -183,6 +183,58 @@ impl Job {
 
 type Outcome<T> = std::result::Result<T, Arc<UserError>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpTopic {
+    EasyPlay,
+    ClaritySafety,
+    SimultaneousLaunch,
+    LanguagePackPlugins,
+    SelfUpdate,
+}
+
+impl HelpTopic {
+    pub fn content(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Self::EasyPlay => (
+                "What is Easy Play (かんたんプレイ)?",
+                &[
+                    "Easy Play is Square Enix's quick-start mode that lets you play without creating a Square Enix account. Those characters are saved only inside this folder on your PC, not on Square Enix's servers.",
+                    "If you already sign in with a Square Enix account, your characters live safely on Square Enix's servers — local files in this folder are just settings and screenshots.",
+                    "To protect an Easy Play character before deleting this folder, launch the game into your Easy Play session and link/register it to a Square Enix account in the launcher or Adventurer's Plaza — or back up Documents/My Games/DRAGON QUEST X inside this folder.",
+                ],
+            ),
+            Self::ClaritySafety => (
+                "About DQXClarity & account safety",
+                &[
+                    "DQXClarity is an optional community translation tool not endorsed by Square Enix. You can always play the official Japanese client separately.",
+                    "DQXClarity stores DirectLogin passwords and paid API keys in plaintext in its own user_settings.ini. Sign in through the official Square Enix launcher (SimultaneousLaunch) so your password is never stored there.",
+                    "DQXPenguin installs DQXClarity inside its own subfolder and never reads or copies its settings or cookies.",
+                ],
+            ),
+            Self::SimultaneousLaunch => (
+                "How Auto-run (/r) works",
+                &[
+                    "Auto-run starts DQXClarity with /r so it triggers its Run action right away instead of stopping on its settings screen.",
+                    "Enable SimultaneousLaunch inside DQXClarity's settings once so English play launches cleanly in one click.",
+                ],
+            ),
+            Self::LanguagePackPlugins => (
+                "Why does this pack mention executable plugins?",
+                &[
+                    "A .clpk pack can bundle small Windows DLL helpers (such as textfix.dll or textscroll.dll) alongside translated text to fix formatting and scrolling.",
+                    "Only install language packs from sources you trust.",
+                ],
+            ),
+            Self::SelfUpdate => (
+                "Why did the updater close?",
+                &[
+                    "Square Enix's DQXBoot normally downloads a launcher update, closes itself, and expects to be reopened once more to finish downloading game patches.",
+                ],
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Loaded(Outcome<Box<Setup>>),
@@ -193,6 +245,7 @@ pub enum Message {
     Details,
     Dismiss,
     ToggleGuide,
+    ToggleHelp(HelpTopic),
     Autorun,
     Advanced,
     Backend(BackendKind),
@@ -269,6 +322,7 @@ pub struct Setup {
     pub official_only: Option<OfficialStatus>,
     pub standalone_hint: Option<PathBuf>,
     pub picked_matches: Vec<DiscoveredInstall>,
+    pub expanded_help: Option<HelpTopic>,
     pub scanning: bool,
     pub picking: bool,
     pub job: Option<Job>,
@@ -398,6 +452,7 @@ impl Setup {
             official_only: None,
             standalone_hint: None,
             picked_matches: Vec::new(),
+            expanded_help: None,
             scanning: false,
             picking: false,
             job: None,
@@ -527,6 +582,7 @@ impl Setup {
         self.restore = None;
         self.accept_loss = false;
         self.armed = false;
+        self.expanded_help = None;
     }
 
     pub fn can_finish(&self) -> bool {
@@ -635,6 +691,9 @@ impl Setup {
         match msg {
             M::Guide(tab) => self.guide = tab,
             M::ToggleGuide => self.show_guide = !self.show_guide,
+            M::ToggleHelp(topic) => {
+                self.expanded_help = (self.expanded_help != Some(topic)).then_some(topic);
+            }
             M::Dismiss => {
                 self.error = None;
                 self.notice = None;
@@ -1547,6 +1606,7 @@ mod tests {
         s.edit().clarity_enabled = true;
         s.advanced = true;
         s.show_guide = true;
+        s.expanded_help = Some(HelpTopic::EasyPlay);
         s.check = Some(fake_check(&s));
         s.preview = Some(Arc::new(
             Preview::collect(s.profile(), &RuntimeState::default(), &NoProcesses).unwrap(),
@@ -1628,5 +1688,23 @@ mod tests {
         assert_eq!(s.profile().prefix_dir, discovered);
         assert!(s.standalone_hint.is_none());
         assert!(!s.saved);
+    }
+
+    #[test]
+    fn help_topics_toggle_collapse_and_clear_on_screen_change() {
+        let (_tmp, _, mut s) = fixture();
+        assert!(s.expanded_help.is_none());
+        let (title, lines) = HelpTopic::EasyPlay.content();
+        let joined = lines.join(" ");
+        assert!(title.contains("Easy Play") && joined.contains("link/register"));
+        let _ = s.update(Message::ToggleHelp(HelpTopic::EasyPlay));
+        assert_eq!(s.expanded_help, Some(HelpTopic::EasyPlay));
+        let _ = s.update(Message::ToggleHelp(HelpTopic::ClaritySafety));
+        assert_eq!(s.expanded_help, Some(HelpTopic::ClaritySafety));
+        let _ = s.update(Message::ToggleHelp(HelpTopic::ClaritySafety));
+        assert!(s.expanded_help.is_none());
+        let _ = s.update(Message::ToggleHelp(HelpTopic::EasyPlay));
+        let _ = s.update(Message::Screen(Screen::Settings));
+        assert!(s.expanded_help.is_none());
     }
 }

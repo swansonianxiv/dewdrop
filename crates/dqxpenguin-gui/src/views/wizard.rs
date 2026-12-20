@@ -1,5 +1,6 @@
+use super::notice_with_help;
 use crate::{
-    app::{Edition, Job, Message, Picker, Setup},
+    app::{Edition, HelpTopic, Job, Message, Picker, Setup},
     theme::*,
 };
 use dqxpenguin_core::{
@@ -76,15 +77,15 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let mut steps = column![
         brand(),
         space().height(20),
-        heading("SETUP GUIDE", 13).color(GOLD)
+        label("Setup steps", 12).color(GOLD)
     ]
-    .spacing(11);
+    .spacing(8);
     for step in Step::ALL {
         let current = s.step == step;
         let number = format!("{:02}", step.index() + 1);
         let chip = row![
-            heading(number, 15).color(if current { GOLD } else { MUTED }),
-            heading(step.copy().0, 16)
+            label(number, 13).color(if current { BLUE } else { MUTED }),
+            label(step.copy().0, 15)
         ]
         .spacing(12)
         .align_y(Center);
@@ -97,12 +98,12 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let rail = panel(
         steps
             .push(space().height(Fill))
-            .push(text("DRAGON QUEST X  /  ONLINE").size(13).color(MUTED)),
+            .push(text("Dragon Quest X Online").size(12).color(MUTED)),
         INSET,
         LINE,
     )
-    .padding(22)
-    .width(246)
+    .padding(20)
+    .width(240)
     .height(Fill);
     let (_, title, subtitle) = s.step.copy();
     let body = match s.step {
@@ -113,12 +114,12 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         Step::Install => install(s),
     };
     let heading_row = row![
-        heading(title, 29).width(Fill),
-        heading(format!("STEP {} / 5", s.step.index() + 1), 14).color(GOLD)
+        heading(title, 28).width(Fill),
+        label(format!("Step {} of 5", s.step.index() + 1), 13).color(MUTED)
     ]
     .align_y(Center);
     let content = column![
-        column![heading_row, text(subtitle).color(MUTED)].spacing(7),
+        column![heading_row, text(subtitle).color(MUTED)].spacing(8),
         scrollable(
             container(body)
                 .width(Fill)
@@ -128,8 +129,8 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         .height(Fill),
         footer(s)
     ]
-    .spacing(22)
-    .padding([28, 30])
+    .spacing(20)
+    .padding([24, 28])
     .width(Fill)
     .height(Fill);
     row![rail, content].into()
@@ -243,21 +244,31 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         )
     };
     let saves = if check.report.easy_play.is_some() {
-        status(
-            "Easy Play",
-            "Local data found. Deleting this folder permanently erases unregistered characters.",
-            "Protect saves",
-            AMBER,
-        )
+        column![
+            status(
+                "Easy Play saves",
+                "Local character save data found in this folder.",
+                "Protect saves",
+                AMBER,
+            ),
+            notice_with_help(
+                "Deleting this folder can erase unregistered Easy Play characters.",
+                AMBER,
+                HelpTopic::EasyPlay,
+                s.expanded_help,
+            ),
+        ]
+        .spacing(8)
+        .into()
     } else {
         status(
-            "Easy Play",
-            "No local saves detected in this folder.",
+            "Easy Play saves",
+            "No local save data detected in this folder.",
             "None found",
             SUBTLE,
         )
     };
-    column![disk, game, saves].spacing(17).into()
+    column![disk, game, saves].spacing(16).into()
 }
 
 fn folder(s: &Setup) -> Element<'_, Message> {
@@ -477,13 +488,18 @@ fn translation(s: &Setup) -> Element<'_, Message> {
     ]
     .spacing(12);
     if enabled {
-        body = body.push(panel(column![
-            heading("Third-party software and account safety",17).color(GOLD),
-            text("Square Enix does not endorse DQXClarity. Using it may violate the Terms of Service and put your account at risk."),
-            text("DQXClarity stores DirectLogin passwords and API keys in plaintext in user_settings.ini. Choose SimultaneousLaunch and sign in through the official launcher.")
-        ].spacing(9),CARD,AMBER).padding(16))
-        .push(heading("Translation provider",19))
-        .push(text("This saves a preference in DQXPenguin. Select the same provider in DQXClarity.").color(MUTED));
+        body = body
+            .push(notice_with_help(
+                "DQXClarity is an optional third-party tool. Use SimultaneousLaunch so passwords stay in the official launcher.",
+                AMBER,
+                HelpTopic::ClaritySafety,
+                s.expanded_help,
+            ))
+            .push(heading("Translation provider", 18))
+            .push(
+                text("This saves a preference in DQXPenguin. Select the same provider in DQXClarity.")
+                    .color(MUTED),
+            );
         for provider in all_translation_providers() {
             let tier = match provider.tier {
                 ProviderTier::PaidApi => "Paid API",

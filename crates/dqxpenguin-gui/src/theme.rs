@@ -13,6 +13,9 @@ pub const CANVAS: Color = color!(0x131A26);
 pub const CARD: Color = color!(0x1B2434);
 pub const LINE: Color = color!(0x2D3B52);
 pub const INSET: Color = color!(0x141C2B);
+pub const HOVER_BG: Color = color!(0x222D40);
+pub const HOVER_LINE: Color = color!(0x425472);
+pub const PRESS_BG: Color = color!(0x101724);
 pub const BLUE: Color = color!(0x2B7FFF);
 pub const GOLD: Color = color!(0xD9A441);
 pub const GREEN: Color = color!(0x2F9E66);
@@ -38,30 +41,40 @@ pub fn dusk() -> Theme {
 
 pub fn heading<'a>(label: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
     text(label.into()).size(size).font(Font {
-        weight: font::Weight::Bold,
+        weight: font::Weight::Semibold,
+        ..Font::DEFAULT
+    })
+}
+
+pub fn label<'a>(value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
+    text(value.into()).size(size).font(Font {
+        weight: font::Weight::Medium,
         ..Font::DEFAULT
     })
 }
 
 pub fn brand() -> Element<'static, Message> {
     // Original penguin crest with a gold compass star.
-    let mark = svg::Handle::from_memory(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 56">
+    let mark = svg::Handle::from_memory(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 56">
     <path fill="#131A26" stroke="#D9A441" stroke-width="2" d="M24 2 45 12V30Q45 43 24 54Q3 43 3 30V12Z"/>
     <path fill="#2B7FFF" d="M11 36Q8 34 13 25L14 19Q16 11 24 11T34 19L35 25Q40 34 37 36L33 32 31 43H17L15 32Z"/>
     <path fill="#F3F5F9" d="M24 20Q17 13 17 23L19 27Q11 39 24 45Q37 39 29 27L31 23Q31 13 24 20Z"/>
     <path fill="#D9A441" d="M20 24 24 22 28 24 24 28ZM36 1 38 7 44 9 38 11 36 17 34 11 28 9 34 7Z"/>
-    <circle cx="20" cy="21" r="1.35"/><circle cx="28" cy="21" r="1.35"/></svg>"##.as_slice());
-    row![svg(mark).width(39).height(46), heading("DQXPenguin", 21)]
-        .spacing(10)
+    <circle cx="20" cy="21" r="1.35"/><circle cx="28" cy="21" r="1.35"/></svg>"##
+            .as_slice(),
+    );
+    row![svg(mark).width(36).height(42), heading("DQXPenguin", 20)]
+        .spacing(12)
         .align_y(iced::Center)
         .into()
 }
 
-fn edge(color: Color) -> Border {
+fn edge(color: Color, radius: f32) -> Border {
     Border {
         color,
         width: 1.,
-        radius: 9.into(),
+        radius: radius.into(),
     }
 }
 
@@ -72,47 +85,61 @@ pub fn panel<'a>(
 ) -> Container<'a, Message> {
     container(content).style(move |_| container::Style {
         background: Some(background.into()),
-        border: edge(line),
+        border: edge(line, 8.),
         ..Default::default()
     })
 }
 
 pub fn card<'a>(content: impl Into<Element<'a, Message>>) -> Container<'a, Message> {
-    panel(content, CARD, LINE).width(Fill).padding(18)
+    container(content)
+        .width(Fill)
+        .padding(20)
+        .style(|_| container::Style {
+            background: Some(CARD.into()),
+            border: edge(LINE, 12.),
+            ..Default::default()
+        })
 }
 
-pub fn badge(label: &str, accent: Color) -> Container<'_, Message> {
-    panel(
-        heading(label, 13).color(IVORY),
-        accent.scale_alpha(0.18),
-        accent,
-    )
-    .padding([4, 9])
+pub fn badge(text_label: &str, accent: Color) -> Container<'_, Message> {
+    container(label(text_label, 12).color(IVORY))
+        .padding([4, 8])
+        .style(move |_| container::Style {
+            background: Some(accent.scale_alpha(0.16).into()),
+            border: edge(accent, 6.),
+            ..Default::default()
+        })
 }
 
 fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let active = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let hovered = status == button::Status::Hovered;
+        let pressed = status == button::Status::Pressed;
         let disabled = status == button::Status::Disabled;
         button::Style {
             text_color: if disabled && !selected { MUTED } else { IVORY },
             background: Some(
-                if selected {
-                    BLUE.scale_alpha(0.17)
-                } else if active {
-                    LINE
+                if pressed {
+                    PRESS_BG
+                } else if selected {
+                    BLUE.scale_alpha(0.16)
+                } else if hovered {
+                    HOVER_BG
                 } else {
                     CARD
                 }
                 .into(),
             ),
-            border: edge(if active {
-                GOLD
-            } else if selected {
-                BLUE
-            } else {
-                LINE
-            }),
+            border: edge(
+                if selected {
+                    BLUE
+                } else if hovered || pressed {
+                    HOVER_LINE
+                } else {
+                    LINE
+                },
+                8.,
+            ),
             ..Default::default()
         }
     }
@@ -124,7 +151,7 @@ pub fn choice<'a>(
     msg: Message,
 ) -> Button<'a, Message> {
     button(content)
-        .padding(13)
+        .padding(12)
         .width(Fill)
         .on_press(msg)
         .style(tile(selected))
@@ -132,19 +159,19 @@ pub fn choice<'a>(
 
 /// Compact selectable chip, for quick picks such as providers or graphics cards.
 pub fn chip<'a>(
-    label: impl Into<std::borrow::Cow<'a, str>>,
+    text_label: impl Into<std::borrow::Cow<'a, str>>,
     selected: bool,
     msg: Option<Message>,
 ) -> Button<'a, Message> {
-    button(heading(label, 14))
-        .padding([7, 12])
+    button(label(text_label, 13))
+        .padding([8, 12])
         .on_press_maybe(msg)
         .style(tile(selected))
 }
 
 /// A labelled on/off row. `msg` should request the opposite state.
 pub fn switch<'a>(
-    label: &'a str,
+    text_label: &'a str,
     detail: impl Into<std::borrow::Cow<'a, str>>,
     on: bool,
     msg: Option<Message>,
@@ -156,7 +183,7 @@ pub fn switch<'a>(
     button(
         row![
             column![
-                heading(label, 16),
+                label(text_label, 15),
                 text(detail.into()).size(14).color(MUTED)
             ]
             .spacing(4)
@@ -173,22 +200,22 @@ pub fn switch<'a>(
 }
 
 /// Destructive action. Always pair it with an explicit confirmation step.
-pub fn danger(label: &str, message: Option<Message>) -> Button<'_, Message> {
-    button(heading(label, 15))
+pub fn danger(text_label: &str, message: Option<Message>) -> Button<'_, Message> {
+    button(label(text_label, 14))
         .on_press_maybe(message)
-        .padding([11, 16])
+        .padding([12, 16])
         .style(|_, status| {
             use button::Status::*;
             let (bg, fg, line) = match status {
                 Disabled => (INSET, SUBTLE, LINE),
-                Hovered => (color!(0xE35D5D), CANVAS, GOLD),
-                Pressed => (LINE, IVORY, GOLD),
+                Hovered => (color!(0xE35D5D), color!(0x140808), RED),
+                Pressed => (color!(0xB63636), IVORY, RED),
                 Active => (RED, IVORY, RED),
             };
             button::Style {
                 background: Some(bg.into()),
                 text_color: fg,
-                border: edge(line),
+                border: edge(line, 8.),
                 ..Default::default()
             }
         })
@@ -201,18 +228,18 @@ pub fn field<'a>(
 ) -> TextInput<'a, Message> {
     text_input(placeholder, value)
         .on_input_maybe(on_input)
-        .padding([9, 12])
-        .size(15)
+        .padding([8, 12])
+        .size(14)
         .style(|_, status| {
             use text_input::Status::*;
             let line = match status {
                 Focused { .. } => BLUE,
-                Hovered => GOLD,
+                Hovered => HOVER_LINE,
                 Active | Disabled => LINE,
             };
             text_input::Style {
                 background: INSET.into(),
-                border: edge(line),
+                border: edge(line, 8.),
                 icon: MUTED,
                 placeholder: SUBTLE,
                 value: if status == Disabled { MUTED } else { IVORY },
@@ -231,34 +258,40 @@ pub fn divider<'a>() -> Container<'a, Message> {
         })
 }
 
-/// Tinted callout used for warnings, confirmations and banners.
+/// Tinted callout used for warnings, confirmations and inline help.
 pub fn callout<'a>(
     content: impl Into<Element<'a, Message>>,
     accent: Color,
 ) -> Container<'a, Message> {
-    panel(content, accent.scale_alpha(0.12), accent)
+    container(content)
         .padding(16)
         .width(Fill)
+        .style(move |_| container::Style {
+            background: Some(accent.scale_alpha(0.10).into()),
+            border: edge(accent, 8.),
+            ..Default::default()
+        })
 }
 
-pub fn action(label: &str, message: Option<Message>, primary: bool) -> Button<'_, Message> {
-    button(heading(label, 15))
+pub fn action(text_label: &str, message: Option<Message>, primary: bool) -> Button<'_, Message> {
+    button(label(text_label, 14))
         .on_press_maybe(message)
-        .padding([11, 16])
+        .padding([12, 16])
         .style(move |_, status| {
             use button::Status::*;
             let (bg, fg, line) = match (status, primary) {
                 (Disabled, _) => (INSET, SUBTLE, LINE),
-                (Pressed, _) => (LINE, IVORY, GOLD),
-                (Hovered, true) => (color!(0x559AFF), CANVAS, BLUE),
+                (Pressed, true) => (color!(0x1D63D4), IVORY, BLUE),
+                (Hovered, true) => (color!(0x4C94FF), color!(0x060F20), BLUE),
                 (_, true) => (BLUE, color!(0x060F20), BLUE),
-                (Hovered, false) => (LINE, IVORY, GOLD),
+                (Pressed, false) => (PRESS_BG, IVORY, HOVER_LINE),
+                (Hovered, false) => (HOVER_BG, IVORY, HOVER_LINE),
                 _ => (CARD, IVORY, LINE),
             };
             button::Style {
                 background: Some(bg.into()),
                 text_color: fg,
-                border: edge(line),
+                border: edge(line, 8.),
                 ..Default::default()
             }
         })

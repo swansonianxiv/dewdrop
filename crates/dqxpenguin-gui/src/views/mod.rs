@@ -6,18 +6,18 @@ mod uninstall;
 pub mod wizard;
 
 use crate::{
-    app::{App, Message, Screen, Setup},
+    app::{App, HelpTopic, Message, Screen, Setup},
     theme::*,
 };
 use iced::{
-    Element, Fill,
+    Center, Color, Element, Fill,
     widget::{center, column, row, scrollable, space, text},
 };
 
 pub fn view(app: &App) -> Element<'_, Message> {
     match app {
         App::Loading => {
-            center(column![brand(), text("Opening your settings…").color(MUTED)].spacing(18)).into()
+            center(column![brand(), text("Opening your settings…").color(MUTED)].spacing(16)).into()
         }
         App::Failed(error) => center(
             card(
@@ -26,9 +26,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     text(error),
                     action("Retry", Some(Message::Retry), true)
                 ]
-                .spacing(18),
+                .spacing(16),
             )
-            .max_width(460),
+            .max_width(480),
         )
         .into(),
         App::Ready(setup) if setup.screen == Screen::Wizard => wizard::view(setup),
@@ -36,10 +36,41 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
 }
 
+pub(crate) fn notice_with_help<'a>(
+    summary: &'a str,
+    accent: Color,
+    topic: HelpTopic,
+    expanded: Option<HelpTopic>,
+) -> Element<'a, Message> {
+    let open = expanded == Some(topic);
+    let mut inner = column![
+        row![
+            text(summary).size(14).color(IVORY).width(Fill),
+            chip(
+                if open { "Hide details" } else { "Learn more" },
+                open,
+                Some(Message::ToggleHelp(topic)),
+            )
+        ]
+        .spacing(12)
+        .align_y(Center),
+    ]
+    .spacing(12);
+    if open {
+        let (title, lines) = topic.content();
+        let mut details = column![heading(title, 14).color(IVORY)].spacing(8);
+        for line in lines {
+            details = details.push(text(*line).size(13).color(MUTED));
+        }
+        inner = inner.push(divider()).push(details);
+    }
+    callout(inner, accent).into()
+}
+
 fn shell(setup: &Setup) -> Element<'_, Message> {
     use Screen::*;
-    let mut rail = column![brand(), space().height(22)].spacing(10);
-    for (screen, label) in [
+    let mut rail = column![brand(), space().height(20)].spacing(8);
+    for (screen, label_text) in [
         (Home, "Home"),
         (Settings, "Settings"),
         (Diagnostics, "Diagnostics"),
@@ -47,7 +78,7 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
     ] {
         rail = rail.push(
             choice(
-                heading(label, 16),
+                label(label_text, 15),
                 setup.screen == screen,
                 Message::Screen(screen),
             )
@@ -71,9 +102,9 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
         Uninstall => ("Uninstall", uninstall::view(setup)),
         Wizard => unreachable!(),
     };
-    let mut top = row![heading(title, 29).width(Fill)]
+    let mut top = row![heading(title, 28).width(Fill)]
         .spacing(12)
-        .align_y(iced::Center);
+        .align_y(Center);
     if !setup.saved {
         top = top.push(badge("Unsaved changes", AMBER));
     }
@@ -95,21 +126,21 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
         setup.notice
     };
     if let Some(info) = status {
-        page = page.push(text(info).color(GOLD));
+        page = page.push(text(info).size(14).color(GOLD));
     }
     if let Some(error) = &setup.error {
         page = page.push(callout(
             row![
-                text(error).width(Fill),
+                text(error).size(14).width(Fill),
                 chip("Dismiss", false, Some(Message::Dismiss))
             ]
-            .spacing(10)
-            .align_y(iced::Center),
+            .spacing(12)
+            .align_y(Center),
             RED,
         ));
     }
     row![
-        panel(rail, INSET, LINE).width(236).height(Fill).padding(20),
+        panel(rail, INSET, LINE).width(240).height(Fill).padding(20),
         page.push(
             scrollable(
                 iced::widget::container(content)

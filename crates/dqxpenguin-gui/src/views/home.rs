@@ -1,6 +1,6 @@
-use super::wizard;
+use super::{notice_with_help, wizard};
 use crate::{
-    app::{Job, Message, Picker, Setup},
+    app::{HelpTopic, Job, Message, Picker, Setup},
     theme::*,
 };
 use dqxpenguin_core::{
@@ -12,9 +12,7 @@ use iced::{
     widget::{column, row, text},
 };
 
-pub const CLARITY_WARNING: &str = "DQXClarity is optional. It may violate Square Enix’s Terms of Service and put your account at risk. DirectLogin passwords and API keys are stored in plaintext in user_settings.ini. Use SimultaneousLaunch and sign in through the official launcher.";
-
-fn pack_summary(pack: &ClpkInspection) -> Element<'_, Message> {
+fn pack_summary<'a>(pack: &'a ClpkInspection, expanded: Option<HelpTopic>) -> Element<'a, Message> {
     let digest = match pack.digest_status {
         ClpkDigestStatus::MatchesSelfDeclaredHeader => "Matches self-declared digest",
         ClpkDigestStatus::MismatchWithHeader { .. } => "Digest mismatch — do not use",
@@ -22,22 +20,22 @@ fn pack_summary(pack: &ClpkInspection) -> Element<'_, Message> {
     };
     let mut info = column![
         text(format!(
-            "{}  ·  CLPK v{}  ·  {} entries  ·  {digest}",
+            "{} — CLPK v{} — {} entries — {digest}",
             pack.language.as_deref().unwrap_or("Unknown language"),
             pack.format_version,
             pack.entry_count
         ))
+        .size(14)
         .wrapping(text::Wrapping::WordOrGlyph)
     ]
-    .spacing(6);
+    .spacing(8);
     if pack.has_executable_plugins {
-        info = info.push(
-            heading(
-                "Contains executable plugins. Only use packs from sources you trust.",
-                15,
-            )
-            .color(AMBER),
-        );
+        info = info.push(notice_with_help(
+            "This language pack includes executable plugins. Only use trusted sources.",
+            AMBER,
+            HelpTopic::LanguagePackPlugins,
+            expanded,
+        ));
     }
     panel(info, INSET, LINE).padding(12).width(Fill).into()
 }
@@ -55,7 +53,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     };
     let mut hero = column![
         row![
-            heading(format!("Profile  ·  {}", s.name()), 18).width(Fill),
+            heading(format!("Profile: {}", s.name()), 18).width(Fill),
             readiness("Japanese ready", "Japanese unavailable", s.ready(false)),
             readiness("English ready", "English unavailable", s.ready(true))
         ]
@@ -74,6 +72,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         } else {
             "Game installed. Japanese play works independently of DQXClarity."
         })
+        .size(14)
         .color(MUTED),
         row![
             action(
@@ -89,15 +88,9 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             )
             .width(Fill)
         ]
-        .spacing(10),
-        switch(
-            "Auto-run (/r)",
-            "Enable SimultaneousLaunch in DQXClarity first.",
-            s.autorun,
-            (idle && english).then_some(Message::Autorun)
-        ),
+        .spacing(12),
     ]
-    .spacing(14);
+    .spacing(16);
     if s.check
         .as_ref()
         .is_some_and(|c| c.report.easy_play.is_some())
@@ -105,15 +98,20 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             .as_ref()
             .is_some_and(|status| status.easy_play)
     {
-        hero = hero.push(
-            text(
-                "Easy Play saves found. Register your characters before removing this game folder.",
-            )
-            .color(AMBER),
-        );
+        hero = hero.push(notice_with_help(
+            "Local Easy Play save data detected — learn how to keep characters safe before uninstalling.",
+            AMBER,
+            HelpTopic::EasyPlay,
+            s.expanded_help,
+        ));
     }
     if s.relaunch {
-        hero = hero.push(callout(text("If DQXBoot just updated itself and closed, choose Relaunch Update to finish patching."), GOLD));
+        hero = hero.push(notice_with_help(
+            "If DQXBoot just updated itself and closed, click Relaunch Update to finish patching.",
+            GOLD,
+            HelpTopic::SelfUpdate,
+            s.expanded_help,
+        ));
     }
     let update = if s.relaunch {
         "Relaunch Update"
@@ -136,13 +134,16 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     ]
     .spacing(8)
     .wrap();
-    let hint = "Use Desktop Mode for updates and setup. Choose only trusted Square Enix expansion installers.";
     hero = hero
         .push(divider())
         .push(actions)
-        .push(text(hint).size(14).color(MUTED));
+        .push(
+            text("Use Desktop Mode for updates and setup. Choose only trusted Square Enix expansion installers.")
+                .size(13)
+                .color(MUTED),
+        );
 
-    let mut clarity = column![heading("DQXClarity & language packs", 20)].spacing(12);
+    let mut clarity = column![heading("DQXClarity & language packs", 18)].spacing(12);
     if let Some(check) = &s.check {
         let status = &check.report.clarity;
         let hook = match &status.dragonhook {
@@ -151,28 +152,55 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             Some(_) => "missing",
             None => "unavailable",
         };
-        clarity = clarity.push(text(format!(
-            "{}  ·  Version {}  ·  DragonHook version.dll {hook}",
-            if status.installed {
-                "Installed"
-            } else {
-                "Not installed"
-            },
-            status.version_update.as_deref().unwrap_or("unknown")
-        )));
+        clarity = clarity.push(
+            text(format!(
+                "{} — Version {} — DragonHook version.dll {hook}",
+                if status.installed {
+                    "Installed"
+                } else {
+                    "Not installed"
+                },
+                status.version_update.as_deref().unwrap_or("unknown")
+            ))
+            .size(14),
+        );
         for pack in &status.language_packs {
-            clarity = clarity.push(pack_summary(pack));
+            clarity = clarity.push(pack_summary(pack, s.expanded_help));
         }
         if status
             .warnings
             .iter()
             .any(|w| w.starts_with("Could not inspect "))
         {
-            clarity = clarity.push(text("A language pack could not be inspected.").color(AMBER));
+            clarity = clarity.push(
+                text("A language pack could not be inspected.")
+                    .size(14)
+                    .color(AMBER),
+            );
         }
     }
+    if english {
+        clarity = clarity
+            .push(switch(
+                "Auto-run (/r)",
+                "Start DQXClarity straight into its Run action.",
+                s.autorun,
+                idle.then_some(Message::Autorun),
+            ))
+            .push(notice_with_help(
+                "Enable SimultaneousLaunch in DQXClarity once for one-click English play.",
+                BLUE,
+                HelpTopic::SimultaneousLaunch,
+                s.expanded_help,
+            ));
+    }
     clarity = clarity
-        .push(text(CLARITY_WARNING).size(15).color(AMBER))
+        .push(notice_with_help(
+            "DQXClarity is optional third-party software. Sign in through the official launcher to avoid storing passwords in plaintext.",
+            AMBER,
+            HelpTopic::ClaritySafety,
+            s.expanded_help,
+        ))
         .push(
             row![
                 action("Install / Update DQXClarity", s.start(Job::Clarity), false),
@@ -183,22 +211,22 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     false
                 )
             ]
-            .spacing(10)
+            .spacing(8)
             .wrap(),
         );
     if let Some(pack) = &s.pack {
         clarity = clarity
-            .push(heading("Selected pack  ·  Read only", 16))
-            .push(pack_summary(pack));
+            .push(heading("Selected pack (read only)", 16))
+            .push(pack_summary(pack, s.expanded_help));
     }
     let mut body = column![
         card(hero),
         card(clarity),
         action(
             if s.show_guide {
-                "Hide What to Click"
+                "Hide Button Guide"
             } else {
-                "What to Click"
+                "Japanese Button Guide"
             },
             Some(Message::ToggleGuide),
             false

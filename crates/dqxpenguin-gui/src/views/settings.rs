@@ -1,6 +1,6 @@
-use super::home::CLARITY_WARNING;
+use super::notice_with_help;
 use crate::{
-    app::{Job, Message, Picker, Setup},
+    app::{HelpTopic, Job, Message, Picker, Setup},
     theme::*,
 };
 use dqxpenguin_core::{
@@ -46,12 +46,12 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     }
     general = general.push(divider()).push(switch(
         "English translation",
-        CLARITY_WARNING,
+        "Use optional third-party DQXClarity translation.",
         p.clarity_enabled,
         idle.then_some(Message::Clarity(!p.clarity_enabled)),
     ));
     if p.clarity_enabled {
-        let mut choices = row![].spacing(7);
+        let mut choices = row![].spacing(8);
         for provider in all_translation_providers() {
             choices = choices.push(chip(
                 provider.display_name,
@@ -60,13 +60,19 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ));
         }
         general = general
+            .push(notice_with_help(
+                "DQXClarity stores DirectLogin passwords and API keys in plaintext. Sign in through the official launcher when possible.",
+                AMBER,
+                HelpTopic::ClaritySafety,
+                s.expanded_help,
+            ))
             .push(heading("Translation provider", 16))
             .push(choices.wrap())
             .push(
                 text(
                     "Choose the same provider in DQXClarity. This preference stays in DQXPenguin.",
                 )
-                .size(14)
+                .size(13)
                 .color(MUTED),
             );
     }
@@ -74,7 +80,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let mut graphics = column![
         heading("Graphics & display", 18),
         switch(
-            "Gamescope  ·  1280 × 800",
+            "Gamescope (1280 × 800)",
             match deps {
                 Some(d) if d.gamescope.is_some() => "Available",
                 Some(_) => "Unavailable. Turn this off to launch without Gamescope.",

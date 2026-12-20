@@ -1,5 +1,6 @@
+use super::notice_with_help;
 use crate::{
-    app::{Job, Message, Screen, Setup},
+    app::{HelpTopic, Job, Message, Screen, Setup},
     theme::*,
 };
 use iced::{
@@ -20,8 +21,16 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     .spacing(16);
     if let Some(saves) = s.check.as_ref().and_then(|c| c.report.easy_play.as_ref()) {
         let mut warning = column![
-            heading(format!("Easy Play data found  ·  {} files", saves.file_count), 20),
-            text("Deleting this folder permanently erases unregistered Easy Play characters. Register them or back up your saves first. Metadata snapshots do not include saves.")
+            heading(
+                format!("Easy Play data found ({} files)", saves.file_count),
+                18
+            ),
+            notice_with_help(
+                "Deleting this folder permanently erases unregistered Easy Play characters. Metadata snapshots do not include saves.",
+                RED,
+                HelpTopic::EasyPlay,
+                s.expanded_help,
+            ),
         ]
         .spacing(12);
         if s.managed() {
