@@ -163,7 +163,10 @@ mod tests {
         );
         assert_eq!(spec.env["WINEARCH"], "wow64");
         assert_eq!(spec.env["DRI_PRIME"], "1");
-        assert_eq!(spec.env["LC_ALL"], spec.env["LANG"]);
+        assert_eq!(spec.env["LANG"], "ja_JP.UTF-8");
+        assert_eq!(spec.env["LC_ALL"], "ja_JP.UTF-8");
+        assert_eq!(spec.env["LC_CTYPE"], "ja_JP.UTF-8");
+        assert_eq!(spec.env["HOST_LC_ALL"], "ja_JP.UTF-8");
         assert!(!spec.env.contains_key("PROTON_VERB"));
     }
 }

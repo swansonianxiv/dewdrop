@@ -58,7 +58,7 @@ impl TrialDownloadResult {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct InstallLaunchOptions {
     pub dxvk_device_filter: Option<String>,
     pub dri_prime: Option<String>,
@@ -66,6 +66,19 @@ pub struct InstallLaunchOptions {
     pub gamescope_resolution: Option<(u32, u32)>,
     pub locale: Option<String>,
     pub allow_low_disk: bool,
+}
+
+impl Default for InstallLaunchOptions {
+    fn default() -> Self {
+        Self {
+            dxvk_device_filter: None,
+            dri_prime: None,
+            use_gamescope: false,
+            gamescope_resolution: None,
+            locale: Some(crate::runtime::DQX_JAPANESE_LOCALE.into()),
+            allow_low_disk: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -774,5 +787,9 @@ mod tests {
         assert_eq!(spec.cwd.as_deref(), Some(tmp.path()));
         assert_eq!(spec.args, [expansion.to_str().unwrap()]);
         assert_eq!(spec.env["WINEPREFIX"], prefix.to_str().unwrap());
+        assert_eq!(
+            InstallLaunchOptions::default().locale.as_deref(),
+            Some("ja_JP.UTF-8")
+        );
     }
 }

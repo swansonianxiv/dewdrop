@@ -222,6 +222,8 @@ fn path_arg(path: &Path) -> Result<String> {
         .ok_or_else(|| CoreError::InvalidPath(path.into()))
 }
 
+pub const DQX_JAPANESE_LOCALE: &str = "ja_JP.UTF-8";
+
 fn launch_spec(program: &Path, req: &LaunchRequest) -> Result<SpawnSpec> {
     if !req.prefix_dir.is_absolute() {
         return Err(CoreError::InvalidLaunch("expected an absolute prefix path"));
@@ -234,6 +236,8 @@ fn launch_spec(program: &Path, req: &LaunchRequest) -> Result<SpawnSpec> {
         ("DXVK_FILTER_DEVICE_NAME", &req.dxvk_device_filter),
         ("LANG", &req.locale),
         ("LC_ALL", &req.locale),
+        ("LC_CTYPE", &req.locale),
+        ("HOST_LC_ALL", &req.locale),
     ] {
         if let Some(value) = value {
             env.insert(key.into(), value.clone());

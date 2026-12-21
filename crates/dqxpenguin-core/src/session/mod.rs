@@ -58,7 +58,7 @@ impl Default for SessionLaunchOptions {
             proton_log_dir: None,
             disable_xalia: false,
             use_wined3d: false,
-            locale: None,
+            locale: Some(crate::runtime::DQX_JAPANESE_LOCALE.into()),
             extra_dll_overrides: vec![],
             max_relaunch_attempts: 5,
         }
@@ -481,6 +481,8 @@ mod tests {
                 ("DRI_PRIME", "1"),
                 ("LANG", "ja_JP.UTF-8"),
                 ("LC_ALL", "ja_JP.UTF-8"),
+                ("LC_CTYPE", "ja_JP.UTF-8"),
+                ("HOST_LC_ALL", "ja_JP.UTF-8"),
                 ("PROTON_LOG", "1"),
                 ("PROTON_LOG_DIR", "/logs"),
                 ("PROTON_USE_XALIA", "0"),
@@ -489,6 +491,10 @@ mod tests {
                 assert_eq!(spec.env[key], value);
             }
         }
+        assert_eq!(
+            SessionLaunchOptions::default().locale.as_deref(),
+            Some("ja_JP.UTF-8")
+        );
     }
 
     #[test]

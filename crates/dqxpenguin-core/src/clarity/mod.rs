@@ -361,7 +361,7 @@ pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
     })
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ClarityLaunchOptions {
     pub autorun: bool,
     pub dxvk_device_filter: Option<String>,
@@ -374,6 +374,24 @@ pub struct ClarityLaunchOptions {
     pub use_wined3d: bool,
     pub locale: Option<String>,
     pub extra_dll_overrides: Vec<(String, String)>,
+}
+
+impl Default for ClarityLaunchOptions {
+    fn default() -> Self {
+        Self {
+            autorun: false,
+            dxvk_device_filter: None,
+            dri_prime: None,
+            use_gamescope: false,
+            gamescope_resolution: None,
+            enable_proton_log: false,
+            proton_log_dir: None,
+            disable_xalia: false,
+            use_wined3d: false,
+            locale: Some(crate::runtime::DQX_JAPANESE_LOCALE.into()),
+            extra_dll_overrides: Vec::new(),
+        }
+    }
 }
 
 /// Start only Clarity. Users select SimultaneousLaunch in Clarity itself.
@@ -568,6 +586,9 @@ mod tests {
         assert_eq!(spec.env["WINEPATH"], DQX_WIN_GAME_DIR);
         assert_eq!(spec.env["PROTON_VERB"], "waitforexitandrun");
         assert_eq!(spec.env["WINEPREFIX"], prefix.to_str().unwrap());
+        for key in ["LANG", "LC_ALL", "LC_CTYPE", "HOST_LC_ALL"] {
+            assert_eq!(spec.env[key], "ja_JP.UTF-8");
+        }
         assert_eq!(spec.cwd.as_deref(), Some(dir.as_path()));
         assert_eq!(spec.args, [exe.to_str().unwrap(), "/r"]);
         opts.autorun = false;
