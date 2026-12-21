@@ -23,7 +23,8 @@ use crate::{
 
 pub use clpk::{ClpkDigestStatus, ClpkInspection, inspect_clpk};
 pub use install::{
-    CLARITY_LATEST_ZIP_URL, CLARITY_MAX_ZIP_BYTES, ClarityInstallResult, ClarityManager,
+    CLARITY_ENGLISH_PACK_URL, CLARITY_LATEST_ZIP_URL, CLARITY_MAX_ZIP_BYTES, ClarityInstallResult,
+    ClarityManager, ENGLISH_PACK_FILE, EnglishPackInstallResult, EnglishPackStatus,
     KNOWN_DRAGONHOOK_V690_SHA256,
 };
 

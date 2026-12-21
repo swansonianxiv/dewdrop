@@ -158,9 +158,15 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 .padding(12)
                 .width(Fill),
             )
+            .push(switch(
+                "Auto-run (/r)",
+                "Skip DQXClarity's settings screen on Play in English (use Open DQXClarity Settings on Home to reconfigure).",
+                p.clarity_autorun,
+                idle.then_some(Message::Autorun),
+            ))
             .push(
                 text(
-                    "Choose the same provider in DQXClarity. This preference stays in DQXPenguin.",
+                    "Pre-configured for fresh DQXClarity installs. Existing DQXClarity installs keep their own settings.",
                 )
                 .size(13)
                 .color(MUTED),

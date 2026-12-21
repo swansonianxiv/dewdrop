@@ -120,7 +120,9 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         row![
             primary_play(
                 "Play in English",
-                s.start(Job::Launch(EnglishClarity { autorun: s.autorun })),
+                s.start(Job::Launch(EnglishClarity {
+                    autorun: s.profile().clarity_autorun,
+                })),
             ),
             action(
                 "Play in Japanese",
@@ -249,6 +251,14 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             .align_y(Center),
         ]
         .spacing(12);
+        let menus_ok = s.check.as_ref().is_some_and(|c| {
+            c.report
+                .clarity
+                .dragonhook
+                .as_ref()
+                .is_some_and(|h| h.installed)
+                && c.report.clarity.game_mods_populated
+        });
         if let Some(check) = &s.check {
             let status = &check.report.clarity;
             let version = status.version_update.as_deref().unwrap_or("unknown");
@@ -362,8 +372,13 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     menus_accent,
                 ));
             if status.installed && !menus_ok {
+                let menu_summary = if !status.language_packs.is_empty() && !hook_ok {
+                    "One step left for English menus: click Open DQXClarity Settings → Game → Add DragonHook."
+                } else {
+                    "Menus still in Japanese? Click Open DQXClarity Settings to add DragonHook or enable English in the Language tab."
+                };
                 clarity = clarity.push(notice_with_help(
-                    "Menus still in Japanese? Follow the 4-step Language tab setup so DQXClarity unpacks English into Game/mods.",
+                    menu_summary,
                     AMBER,
                     HelpTopic::EnglishMenus,
                     s.expanded_help,
@@ -392,12 +407,12 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         clarity = clarity
             .push(switch(
                 "Auto-run (/r)",
-                "Start DQXClarity straight into its Run action.",
-                s.autorun,
+                "Skip DQXClarity's settings window on Play in English. Saved with your profile.",
+                s.profile().clarity_autorun,
                 idle.then_some(Message::Autorun),
             ))
             .push(notice_with_help(
-                "Want one-click English play? Check \"Launch DQX Launcher with dqxclarity\" in DQXClarity (Game → Launch), then turn on Auto-run (/r) above.",
+                "Want one-click English play? Fresh installs pre-enable auto-launch — click Open DQXClarity Settings → Game → Add DragonHook once, then turn on Auto-run (/r).",
                 BLUE_LIGHT,
                 HelpTopic::SimultaneousLaunch,
                 s.expanded_help,
@@ -410,6 +425,11 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ))
             .push(
                 row![
+                    action(
+                        "Open DQXClarity Settings",
+                        s.start(Job::Launch(EnglishClarity { autorun: false })),
+                        s.ready(true) && !menus_ok
+                    ),
                     action(
                         "Install / Update DQXClarity",
                         s.start(Job::Clarity),

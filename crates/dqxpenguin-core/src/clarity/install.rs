@@ -1,13 +1,13 @@
 //! Install from a private snapshot, publishing only the audited release layout.
 use std::{
     fs::{self, File},
-    io::{self, BufReader, Read},
+    io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use reqwest::{Client, Url, redirect};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{CWD, Mode, OFlags, RenameFlags, ResolveFlags, openat2, renameat_with};
 use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
@@ -15,22 +15,31 @@ use zip::ZipArchive;
 use crate::{
     CoreError, Result,
     archive::{ArchiveFormat, ArchiveLimits, extract_safely},
+    config::TranslationProviderKind,
+    game::detect_dqx_in_prefix,
     hash::sha256_file,
     lock::PrefixLock,
     paths::{AppPaths, isolated_clarity_dir},
     runtime::catalog::validate_download_url,
 };
 
-use super::{directory_exists, open_regular, read_version, regular_exists};
+use super::{
+    ClpkDigestStatus, directory_exists, inspect_clpk, open_regular, provider_info, read_version,
+    regular_exists,
+};
 
 pub const CLARITY_LATEST_ZIP_URL: &str =
     "https://github.com/dqx-translation-project/dqxclarity/releases/latest/download/dqxclarity.zip";
+pub const CLARITY_ENGLISH_PACK_URL: &str =
+    "https://github.com/dqx-translation-project/dqxclarity/releases/latest/download/english.clpk";
+pub const ENGLISH_PACK_FILE: &str = "en.clpk";
 pub const CLARITY_MAX_ZIP_BYTES: u64 = 256 * 1024 * 1024;
 pub const KNOWN_DRAGONHOOK_V690_SHA256: &str =
     "3d8e1effc07bf650487f6f35996c2ff9c555eaef96f62defc30d014a2a4db84e";
 const EXE: &str = "dqxclarity.exe";
 const VERSION: &str = "version.update";
 const DB: &str = "misc_files/clarity_dialog.db";
+const DEFAULT_WIN_ROOT_DIR: &str = r"C:\Program Files (x86)\SquareEnix\DRAGON QUEST X";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ClarityInstallResult {
@@ -39,6 +48,19 @@ pub struct ClarityInstallResult {
     pub version_tag: Option<String>,
     pub observed_zip_sha256: String,
     pub preserved_existing_user_data: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum EnglishPackStatus {
+    Installed,
+    AlreadyPresent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EnglishPackInstallResult {
+    pub path: PathBuf,
+    pub status: EnglishPackStatus,
+    pub observed_file_sha256: Option<String>,
 }
 
 fn release_url(tag: Option<&str>) -> Result<String> {
@@ -191,6 +213,8 @@ pub struct ClarityManager {
     paths: AppPaths,
     #[cfg(test)]
     loopback_url: Option<String>,
+    #[cfg(test)]
+    loopback_pack_url: Option<String>,
 }
 
 impl ClarityManager {
@@ -199,6 +223,8 @@ impl ClarityManager {
             paths,
             #[cfg(test)]
             loopback_url: None,
+            #[cfg(test)]
+            loopback_pack_url: None,
         }
     }
 
@@ -267,6 +293,141 @@ impl ClarityManager {
             preserved_existing_user_data,
         })
     }
+
+    pub async fn install_english_pack(
+        &self,
+        prefix_dir: &Path,
+    ) -> Result<EnglishPackInstallResult> {
+        if !directory_exists(prefix_dir)? {
+            return Err(CoreError::InvalidPath(prefix_dir.into()));
+        }
+        regular_exists(&prefix_dir.join(".dqxpenguin.lock"))?;
+        let _lock = PrefixLock::acquire(prefix_dir)?;
+        let install_dir = isolated_clarity_dir(prefix_dir);
+        if !directory_exists(&install_dir)? {
+            return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
+        }
+        let packs_dir = install_dir.join("language-packs");
+        let dest = packs_dir.join(ENGLISH_PACK_FILE);
+        if directory_exists(&packs_dir)? && regular_exists(&dest)? {
+            return Ok(EnglishPackInstallResult {
+                path: dest,
+                status: EnglishPackStatus::AlreadyPresent,
+                observed_file_sha256: None,
+            });
+        }
+        let downloads = self.paths.downloads_dir();
+        if !directory_exists(&downloads)? {
+            fs::create_dir_all(&downloads)?;
+        }
+        let (file, part) = tempfile::Builder::new()
+            .suffix(".clpk.part")
+            .tempfile_in(downloads)?
+            .into_parts();
+        let (url, policy) = (CLARITY_ENGLISH_PACK_URL, Policy::Production);
+        #[cfg(test)]
+        let (url, policy) = self
+            .loopback_pack_url
+            .as_deref()
+            .map(|u| (u, Policy::Loopback))
+            .unwrap_or((url, policy));
+        download(file, url, policy).await?;
+        let inspection = inspect_clpk(&part)?;
+        if let ClpkDigestStatus::MismatchWithHeader { declared, actual } = inspection.digest_status
+        {
+            return Err(CoreError::DigestMismatch {
+                expected: declared,
+                actual,
+            });
+        }
+        if !directory_exists(&packs_dir)? {
+            fs::create_dir(&packs_dir)?;
+        }
+        // Stage inside packs_dir so atomic NOREPLACE publication never crosses filesystems.
+        let (mut staged_file, staged_path) = tempfile::Builder::new()
+            .suffix(".clpk.tmp")
+            .tempfile_in(&packs_dir)?
+            .into_parts();
+        io::copy(&mut open_regular(&part)?, &mut staged_file)?;
+        staged_file.sync_all()?;
+        drop(staged_file);
+        publish_new(&staged_path, &dest)?;
+        Ok(EnglishPackInstallResult {
+            path: dest,
+            status: EnglishPackStatus::Installed,
+            observed_file_sha256: Some(inspection.observed_file_sha256),
+        })
+    }
+
+    /// Create-only non-secret bootstrap for a missing DQXClarity `user_settings.ini`.
+    /// Returns `Ok(false)` without opening or reading the file if it already exists.
+    pub fn bootstrap_fresh_settings(
+        &self,
+        prefix_dir: &Path,
+        provider: TranslationProviderKind,
+    ) -> Result<bool> {
+        if !directory_exists(prefix_dir)? {
+            return Err(CoreError::InvalidPath(prefix_dir.into()));
+        }
+        regular_exists(&prefix_dir.join(".dqxpenguin.lock"))?;
+        let _lock = PrefixLock::acquire(prefix_dir)?;
+        let install_dir = isolated_clarity_dir(prefix_dir);
+        if !directory_exists(&install_dir)? {
+            return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
+        }
+        let install_dir_win = detect_dqx_in_prefix(prefix_dir)?
+            .map_or_else(
+                || DEFAULT_WIN_ROOT_DIR.to_owned(),
+                |game| game.windows_root_dir(prefix_dir),
+            )
+            .replace('\\', "/");
+        let packs_dir = install_dir.join("language-packs");
+        let has_en_pack =
+            directory_exists(&packs_dir)? && regular_exists(&packs_dir.join(ENGLISH_PACK_FILE))?;
+        let service = provider_info(provider).clarity_key;
+        let first_run_done = if has_en_pack { "True" } else { "False" };
+        let active_packs = if has_en_pack { ENGLISH_PACK_FILE } else { "" };
+        let contents = format!(
+            "[translation]\n\
+translate_service = {service}\n\
+ollama_url = http://127.0.0.1:11434\n\
+target_language = en\n\
+target_language_name = English\n\
+\n\
+[config]\n\
+installdirectory = {install_dir_win}\n\
+\n\
+[launcher]\n\
+nameplates_player = True\n\
+nameplates_npc = True\n\
+nameplates_monster = True\n\
+simultaneouslaunch = True\n\
+directlogin = False\n\
+seenwelcomemessage = True\n\
+languagepackfirstrundone = {first_run_done}\n\
+automaticlanguagepackupdates = True\n\
+activelanguagepacks = {active_packs}\n"
+        );
+        let ini_path = install_dir.join("user_settings.ini");
+        if regular_exists(&ini_path)? {
+            return Ok(false);
+        }
+        let fd = match openat2(
+            CWD,
+            &ini_path,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+            ResolveFlags::NO_SYMLINKS,
+        ) {
+            Ok(fd) => fd,
+            Err(rustix::io::Errno::EXIST) => return Ok(false),
+            Err(e) => return Err(io::Error::from(e).into()),
+        };
+        let mut file = File::from(fd);
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -275,9 +436,9 @@ mod tests {
     use crate::clarity::tests::{assert_untouched, watch_secret};
     use sha2::{Digest, Sha256};
     use std::{
-        io::{Cursor, Write},
+        io::Cursor,
         net::TcpListener,
-        os::unix::fs::symlink,
+        os::unix::fs::{PermissionsExt, symlink},
     };
     use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -437,5 +598,142 @@ mod tests {
                 _ => assert!(matches!(err, CoreError::ClarityDownload(_))),
             }
         }
+    }
+
+    fn clpk_fixture(sha_mode: &str) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("data.txt", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"english").unwrap();
+        let payload = zip.finish().unwrap().into_inner();
+        let sha = if sha_mode == "match" {
+            hex::encode(Sha256::digest(&payload))
+        } else {
+            sha_mode.to_owned()
+        };
+        let header = serde_json::json!({
+            "language": "en",
+            "author": "test",
+            "builtAt": 1234,
+            "sha": sha,
+        })
+        .to_string();
+        [
+            b"CLPK\x01",
+            (header.len() as u16).to_be_bytes().as_slice(),
+            header.as_bytes(),
+            &payload,
+        ]
+        .concat()
+    }
+
+    #[tokio::test]
+    async fn english_pack_install_validates_digest_and_preserves_existing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let dir = isolated_clarity_dir(prefix);
+        fs::create_dir_all(&dir).unwrap();
+        let mut m = manager(prefix);
+
+        let bad_pack = clpk_fixture("0000");
+        m.loopback_pack_url = Some(serve("200 OK", bad_pack));
+        assert!(matches!(
+            m.install_english_pack(prefix).await,
+            Err(CoreError::DigestMismatch { .. })
+        ));
+        let dest = dir.join("language-packs").join(ENGLISH_PACK_FILE);
+        assert!(!dest.exists());
+
+        let good_pack = clpk_fixture("match");
+        let expected_sha = hex::encode(Sha256::digest(&good_pack));
+        m.loopback_pack_url = Some(serve("200 OK", good_pack.clone()));
+        let installed = m.install_english_pack(prefix).await.unwrap();
+        assert_eq!(installed.status, EnglishPackStatus::Installed);
+        assert_eq!(installed.path, dest);
+        assert_eq!(
+            installed.observed_file_sha256.as_deref(),
+            Some(expected_sha.as_str())
+        );
+        assert_eq!(fs::read(&dest).unwrap(), good_pack);
+
+        let existing = m.install_english_pack(prefix).await.unwrap();
+        assert_eq!(existing.status, EnglishPackStatus::AlreadyPresent);
+        assert_eq!(existing.observed_file_sha256, None);
+        assert_eq!(fs::read(&dest).unwrap(), good_pack);
+        assert_eq!(fs::read_dir(m.paths.downloads_dir()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn bootstrap_fresh_settings_is_create_only_non_secret_and_never_touches_existing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let m = manager(prefix);
+        assert!(matches!(
+            m.bootstrap_fresh_settings(prefix, TranslationProviderKind::Ollama),
+            Err(CoreError::ClarityMissing(_))
+        ));
+
+        let dir = isolated_clarity_dir(prefix);
+        fs::create_dir_all(&dir).unwrap();
+        let game = prefix.join("drive_c/Games/DQX");
+        for exe in ["Boot/DQXBoot.exe", "Game/DQXGame.exe"] {
+            let path = game.join(exe);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let ini = dir.join("user_settings.ini");
+
+        // Without en.clpk: inactive packs, forward-slash installdirectory, 0600 permissions.
+        assert!(
+            m.bootstrap_fresh_settings(prefix, TranslationProviderKind::Ollama)
+                .unwrap()
+        );
+        assert_eq!(
+            fs::metadata(&ini).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let text = fs::read_to_string(&ini).unwrap();
+        assert!(text.contains("translate_service = ollama\n"));
+        assert!(text.contains("ollama_url = http://127.0.0.1:11434\n"));
+        assert!(text.contains("installdirectory = C:/Games/DQX\n"));
+        assert!(text.contains("simultaneouslaunch = True\n"));
+        assert!(text.contains("directlogin = False\n"));
+        assert!(text.contains("languagepackfirstrundone = False\n"));
+        assert!(text.contains("activelanguagepacks = \n"));
+        for forbidden in ["[players]", "translate_key", "password", "communityapikey"] {
+            assert!(!text.contains(forbidden));
+        }
+
+        // Calling again on an existing file returns Ok(false) without touching it.
+        let watcher = watch_secret(&ini);
+        assert!(
+            !m.bootstrap_fresh_settings(prefix, TranslationProviderKind::DeepL)
+                .unwrap()
+        );
+        assert_untouched(&watcher);
+
+        // Fresh bootstrap with en.clpk present activates en.clpk.
+        fs::remove_file(&ini).unwrap();
+        fs::create_dir_all(dir.join("language-packs")).unwrap();
+        fs::write(dir.join("language-packs").join(ENGLISH_PACK_FILE), b"pack").unwrap();
+        assert!(
+            m.bootstrap_fresh_settings(prefix, TranslationProviderKind::GoogleFree)
+                .unwrap()
+        );
+        let text = fs::read_to_string(&ini).unwrap();
+        assert!(text.contains("translate_service = googlefree\n"));
+        assert!(text.contains("languagepackfirstrundone = True\n"));
+        assert!(text.contains("activelanguagepacks = en.clpk\n"));
+
+        // Symlink at user_settings.ini must fail without writing through the link.
+        fs::remove_file(&ini).unwrap();
+        let target = tmp.path().join("outside.ini");
+        fs::write(&target, b"keep").unwrap();
+        symlink(&target, &ini).unwrap();
+        assert!(
+            m.bootstrap_fresh_settings(prefix, TranslationProviderKind::GoogleFree)
+                .is_err()
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
     }
 }

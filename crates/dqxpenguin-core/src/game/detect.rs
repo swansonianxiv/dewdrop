@@ -33,25 +33,37 @@ pub struct DetectedInstallation {
 
 impl DetectedInstallation {
     /// Return the Windows directory containing `DQXGame.exe` for `WINEPATH`.
+    pub fn windows_root_dir(&self, prefix_dir: &Path) -> String {
+        windows_path_for(
+            prefix_dir,
+            &self.root_dir,
+            r"C:\Program Files (x86)\SquareEnix\DRAGON QUEST X",
+        )
+    }
+
     pub fn windows_game_dir(&self, prefix_dir: &Path) -> String {
-        let Some(game_parent) = self.game_exe.parent() else {
-            return DQX_WIN_GAME_DIR.into();
-        };
-        let norm_prefix = normalize_path(prefix_dir);
-        for layout in ["drive_c", "pfx/drive_c"] {
-            let drive = norm_prefix.join(layout);
-            if let Ok(rel) = game_parent.strip_prefix(&drive) {
-                let parts: Vec<_> = rel
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect();
-                if !parts.is_empty() {
-                    return format!(r"C:\{}", parts.join(r"\"));
-                }
+        match self.game_exe.parent() {
+            Some(game_parent) => windows_path_for(prefix_dir, game_parent, DQX_WIN_GAME_DIR),
+            None => DQX_WIN_GAME_DIR.into(),
+        }
+    }
+}
+
+fn windows_path_for(prefix_dir: &Path, target: &Path, fallback: &str) -> String {
+    let norm_prefix = normalize_path(prefix_dir);
+    for layout in ["drive_c", "pfx/drive_c"] {
+        let drive = norm_prefix.join(layout);
+        if let Ok(rel) = target.strip_prefix(&drive) {
+            let parts: Vec<_> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect();
+            if !parts.is_empty() {
+                return format!(r"C:\{}", parts.join(r"\"));
             }
         }
-        DQX_WIN_GAME_DIR.into()
     }
+    fallback.into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -460,6 +472,10 @@ mod tests {
             assert_eq!(found.updater_exe, Some(root.join("Boot/DQXUpdater.exe")));
             assert_eq!(found.title_exe, Some(root.join("Boot/DQXTitle.exe")));
             assert_eq!(found.windows_game_dir(prefix), DQX_WIN_GAME_DIR);
+            assert_eq!(
+                found.windows_root_dir(prefix),
+                r"C:\Program Files (x86)\SquareEnix\DRAGON QUEST X"
+            );
         }
     }
 

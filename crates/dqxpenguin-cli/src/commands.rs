@@ -128,23 +128,51 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
             tag,
         } => {
             let prefix = resolve_prefix(prefix)?;
-            let manager = ClarityManager::new(AppPaths::resolve()?);
-            let result = tokio::runtime::Builder::new_current_thread()
+            let paths = AppPaths::resolve()?;
+            let provider = load_config(&paths)
+                .ok()
+                .and_then(|c| {
+                    c.profiles
+                        .get(&c.active_profile)
+                        .map(|p| p.translation_provider)
+                })
+                .unwrap_or(dqxpenguin_core::config::TranslationProviderKind::None);
+            let manager = ClarityManager::new(paths);
+            let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
-                .build()?
-                .block_on(manager.install_or_update(
-                    &prefix,
-                    local_zip.as_deref(),
-                    tag.as_deref(),
-                ))?;
+                .build()?;
+            let result = rt.block_on(manager.install_or_update(
+                &prefix,
+                local_zip.as_deref(),
+                tag.as_deref(),
+            ))?;
             println!("Installed Clarity at {:?}", result.executable);
             println!(
                 "Observed ZIP SHA-256 {} (publisher unverified)",
                 result.observed_zip_sha256
             );
-            println!(
-                "Choose SimultaneousLaunch in Clarity. DirectLogin credentials and API keys are stored in plaintext."
-            );
+            if local_zip.is_none() {
+                let pack = rt.block_on(manager.install_english_pack(&prefix))?;
+                match pack.status {
+                    dqxpenguin_core::clarity::EnglishPackStatus::Installed => {
+                        println!(
+                            "Installed English language pack at {:?} (SHA-256 {})",
+                            pack.path,
+                            pack.observed_file_sha256.unwrap_or_default()
+                        );
+                    }
+                    dqxpenguin_core::clarity::EnglishPackStatus::AlreadyPresent => {
+                        println!("English language pack already present at {:?}", pack.path);
+                    }
+                }
+            }
+            if manager.bootstrap_fresh_settings(&prefix, provider)? {
+                println!(
+                    "Pre-configured fresh DQXClarity settings (SimultaneousLaunch + en.clpk). Open DQXClarity -> Game -> Add DragonHook once."
+                );
+            } else {
+                println!("Existing DQXClarity user_settings.ini preserved.");
+            }
         }
     }
     Ok(())
@@ -767,7 +795,9 @@ fn play_mode(
 
 fn play(args: PlayArgs) -> Result<(), Box<dyn Error>> {
     let (_, mut profile) = resolve_target(args.target)?;
-    let mode = play_mode(args.jp, args.english, args.autorun, profile.clarity_enabled)?;
+    let autorun = args.autorun
+        || (!args.jp && (args.english || profile.clarity_enabled) && profile.clarity_autorun);
+    let mode = play_mode(args.jp, args.english, autorun, profile.clarity_enabled)?;
     profile.dxvk_device_filter = args.dxvk_device.or(profile.dxvk_device_filter);
     profile.dri_prime = args.dri_prime.or(profile.dri_prime);
     profile.use_gamescope |= args.gamescope;

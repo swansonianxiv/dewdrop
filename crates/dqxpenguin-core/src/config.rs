@@ -36,6 +36,8 @@ pub struct ProfileConfig {
     pub enable_proton_log: bool,
     pub disable_xalia: bool,
     pub clarity_enabled: bool,
+    #[serde(default)]
+    pub clarity_autorun: bool,
     pub translation_provider: TranslationProviderKind,
 }
 
@@ -80,6 +82,7 @@ impl AppConfig {
             enable_proton_log: false,
             disable_xalia: false,
             clarity_enabled: false,
+            clarity_autorun: false,
             translation_provider: TranslationProviderKind::None,
         };
         Ok(Self {
@@ -310,5 +313,34 @@ mod tests {
             load_state::<u32>(&path).unwrap(),
             Some(LoadOutcome::RecoveredFromBackup { config: 42, .. })
         ));
+    }
+
+    #[test]
+    fn clarity_autorun_defaults_false_for_legacy_configs_and_round_trips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let paths = AppPaths::from_roots(root, root, root, root).unwrap();
+        let path = paths.config_file();
+        let mut config = AppConfig::new(&paths).unwrap();
+        let legacy = toml::to_string_pretty(&config)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("clarity_autorun"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, legacy).unwrap();
+        let loaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
+            LoadOutcome::Loaded(c) => c,
+            LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
+        };
+        assert!(!loaded.profiles["default"].clarity_autorun);
+        config.profiles.get_mut("default").unwrap().clarity_autorun = true;
+        config.save_atomic(&path).unwrap();
+        let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
+            LoadOutcome::Loaded(c) => c,
+            LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
+        };
+        assert!(reloaded.profiles["default"].clarity_autorun);
     }
 }

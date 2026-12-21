@@ -8,7 +8,7 @@ Read this file and the relevant docs in [`docs/`](docs/) before making any plan 
 
 **DQXPenguin** is an open-source native Linux compatibility launcher enabling English-speaking Linux and Steam Deck users to install, configure, update, and play *Dragon Quest X Online* (with optional `dqxclarity` English translation) as smoothly as XIVLauncher — without requiring users to touch Wine, Proton, Winetricks, Protontricks, env vars, or a terminal.
 
-**Current phase:** **M0a + M1 (`c8d725f`) and Milestone 2 (`T-010` `9a8dbbc`, `T-011` `d09fa93`, `T-012` `986b44c`, `T-013` `11b5a22`/`eb1f70e`/`aa551d4`, `PrefixLock` fix `73033de`) COMPLETE & HEADLESS/PACKAGING-VERIFIED (`117 passed, 0 failed, 1 ignored` across 5× stress runs, 21/21 GUI & software-only `tiny-skia` tests, 0 Clippy warnings, `#![forbid(unsafe_code)]`, 5.1M CLI / 16M GUI release binaries with 4-lib `ldd` linkage, 9.4M tarball & 9.6M AppImage non-FUSE extract/CLI verified). Ready for morning interactive GUI test; live GUI window/file-dialogs, `<250 ms` startup timing, Ubuntu VM, real Steam Deck, and deferred `T-003` live Clarity translation remain `[UNTESTED]`.**
+**Current phase:** **M0a + M1 (`c8d725f`), M0b live Clarity translation (`T-003` — English menus, NPC nameplates, and live dialogue `[EXPERIMENTALLY VERIFIED]` on CachyOS RX 9070 XT), and Milestone 2 (`T-010` `9a8dbbc`, `T-011` `d09fa93`, `T-012` `986b44c`, `T-013` `11b5a22`/`eb1f70e`/`aa551d4`, `PrefixLock` fix `73033de`, UI/UX overhaul `642a58f`, `Game/mods` detection `f922b1f`) complete. Level 2 near-one-click DQXClarity setup in progress; Ubuntu VM, real Steam Deck, and `<250 ms` startup timing remain `[UNTESTED]`.**
 
 ---
 
@@ -28,7 +28,8 @@ Read this file and the relevant docs in [`docs/`](docs/) before making any plan 
    - Treat `.clpk` packs as **executable software** (`textfix.dll`, `textscroll.dll`).
    - License for DQXPenguin itself: `GPL-3.0-or-later` (**confirmed by user**).
 5. **Zero plaintext credentials or secret leakage.**
-   - Never read, write, copy, display, sync, or export `dqxclarity`'s `user_settings.ini` secrets or `%APPDATA%/dqxclarity/cache/` cookies.
+   - Never read, modify, copy, display, sync, or export any existing `dqxclarity` `user_settings.ini` secrets or `%APPDATA%/dqxclarity/cache/` cookies.
+   - **Approved Level 2 exception (create-only non-secret bootstrap):** When `user_settings.ini` does not yet exist, DQXPenguin may create it atomically (`O_CREAT | O_EXCL | O_NOFOLLOW`, `0600`) with non-secret defaults only (`installdirectory`, `simultaneouslaunch`, `activelanguagepacks`, `automaticlanguagepackupdates`, `seenwelcomemessage`, `languagepackfirstrundone`, `translate_service`, and non-secret `ollama_url`). If the file already exists, never open, read, or alter it; never write passwords, API keys, or `[players]` entries.
    - Store any DQXPenguin-owned secrets only via Freedesktop Secret Service (`oo7`) with `KEYRING → Session-Only → NONE` fallback.
    - Diagnostic exports MUST be **allowlist-generated** with preview before saving.
 6. **Zero shell interpolation.** Invoke `umu-run`, `wine`, and installers using explicit `argv` vectors and curated `env` maps.

@@ -172,14 +172,8 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
     if !setup.saved {
         top = top.push(badge("Unsaved changes", AMBER));
     }
-    if setup.screen == Settings {
+    if setup.screen == Settings || !setup.saved {
         top = top.push(action("Save Settings", setup.start(Job::Save), true));
-    } else if !setup.saved {
-        top = top.push(chip(
-            "Save in Settings",
-            false,
-            can_nav.then_some(Message::Screen(Settings)),
-        ));
     }
     let mut page = column![top].spacing(16).padding([24, 28]).width(Fill);
     let status = if let Some(job) = setup.job {

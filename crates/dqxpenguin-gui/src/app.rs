@@ -230,21 +230,20 @@ impl HelpTopic {
             Self::SimultaneousLaunch => (
                 "How to auto-launch Dragon Quest X from DQXClarity",
                 &[
-                    "1. With Auto-run (/r) turned off, click Play in English to open DQXClarity's settings window.",
-                    "2. Open the Game tab → Install Configuration sub-tab and confirm DQX Folder Path points to C:\\Program Files (x86)\\SquareEnix\\DRAGON QUEST X (this unlocks the Launch sub-tab).",
-                    "3. Open the Game tab → Launch sub-tab and check \"Launch DQX Launcher with dqxclarity\".",
-                    "4. Click Run in DQXClarity once to save your settings. (Avoid \"Log into DQX directly with dqxclarity\" if you do not want your Square Enix password stored in plaintext in user_settings.ini.)",
-                    "5. Back in DQXPenguin, turn on Auto-run (/r). Clicking Play in English will pass /r to DQXClarity so it starts immediately and opens the official DQX launcher in one click.",
+                    "Fresh installs done through DQXPenguin already enable auto-launch (\"Launch DQX Launcher with dqxclarity\").",
+                    "1. To configure or change it manually, click Open DQXClarity Settings on Home.",
+                    "2. Open Game → Install Configuration and confirm DQX Folder Path points to your DRAGON QUEST X folder (this unlocks the Launch sub-tab).",
+                    "3. Open Game → Launch and check \"Launch DQX Launcher with dqxclarity\" (avoid DirectLogin if you do not want passwords stored in plaintext in user_settings.ini).",
+                    "4. Click Run once to save, then turn on Auto-run (/r) in DQXPenguin and save settings.",
                 ],
             ),
             Self::EnglishMenus => (
                 "Setting up English menus, UI, and items",
                 &[
-                    "DQXClarity translates the game in two parts: live dialogue is translated on the fly using your service on the General tab, while static menus, UI, items, skills, and quests come from the English language pack (.clpk) unpacked into Game/mods and loaded by DragonHook (version.dll).",
-                    "1. Add DragonHook: in DQXClarity open Game → Install Configuration, confirm DQX Folder Path, and click Add DragonHook (if Remove DragonHook is active, it is already installed).",
-                    "2. Download the English pack: open the Language tab, find English under \"Available to download\", and click Download.",
-                    "3. Enable the pack: once English appears in the table below, check the checkbox to its left so DQXClarity unpacks it into Game/mods (downloading alone does not activate it). Keep \"Automatic updates\" checked to stay current.",
-                    "4. Click Refresh Status in DQXPenguin to confirm English menus are ready, then relaunch the game.",
+                    "DQXClarity translates the game in two parts: live dialogue comes from your translation service, while static menus, UI, items, skills, and quests come from en.clpk unpacked into Game/mods by DragonHook (version.dll).",
+                    "Fresh installs from DQXPenguin download en.clpk and pre-enable it automatically — click Open DQXClarity Settings → Game → Add DragonHook once to install version.dll and unpack en.clpk together.",
+                    "If you already had a DQXClarity user_settings.ini before upgrading DQXPenguin, DQXPenguin left it untouched: open DQXClarity → Language, click Download next to English if needed, and check the checkbox to its left so it unpacks into Game/mods.",
+                    "Click Refresh Status in DQXPenguin to confirm English menus are ready, then relaunch the game.",
                 ],
             ),
             Self::LanguagePackPlugins => (
@@ -375,7 +374,6 @@ pub struct Setup {
     pub details: bool,
     pub advanced: bool,
     pub show_guide: bool,
-    pub autorun: bool,
     pub use_wined3d: bool,
     pub restore: Option<usize>,
     pub accept_loss: bool,
@@ -506,7 +504,6 @@ impl Setup {
             details: false,
             advanced: false,
             show_guide: false,
-            autorun: false,
             use_wined3d: false,
             restore: None,
             accept_loss: false,
@@ -597,7 +594,7 @@ impl Setup {
         let check = self.check.as_deref();
         let prefix = advanced && check.is_some_and(|c| c.prefix_exists);
         match job {
-            Job::Save => (setup || self.screen == Screen::Settings) && !self.saved,
+            Job::Save => (setup || self.screen != Screen::Wizard) && !self.saved,
             Job::Trial => {
                 setup
                     && self.edition == Edition::Trial
@@ -717,10 +714,10 @@ impl Setup {
             let profile = self.edit();
             profile.prefix_dir = path;
             profile.game_dir = None;
+            profile.clarity_autorun = false;
             self.expansion = None;
             self.pack = None;
             self.relaunch = false;
-            self.autorun = false;
         }
     }
 
@@ -915,8 +912,11 @@ impl Setup {
                 self.error = None;
             }
             M::Clarity(enabled) if enabled != self.profile().clarity_enabled => {
-                self.edit().clarity_enabled = enabled;
-                self.autorun = false;
+                let profile = self.edit();
+                profile.clarity_enabled = enabled;
+                if !enabled {
+                    profile.clarity_autorun = false;
+                }
             }
             M::Provider(kind)
                 if self.profile().clarity_enabled
@@ -944,7 +944,7 @@ impl Setup {
                 self.format = format;
                 self.notice = None;
             }
-            M::Autorun => self.autorun = !self.autorun,
+            M::Autorun => self.edit().clarity_autorun = !self.profile().clarity_autorun,
             M::Advanced => {
                 self.advanced = !self.advanced;
                 self.restore = None;
@@ -1115,9 +1115,16 @@ impl Setup {
             }
             Job::Clarity => {
                 let manager = ClarityManager::new(owned_paths(&self.paths));
-                tokio::runtime::Handle::current()
-                    .block_on(manager.install_or_update(prefix, None, None))?;
-                Ok("DQXClarity installed. Choose your provider in DQXClarity.")
+                let rt = tokio::runtime::Handle::current();
+                rt.block_on(manager.install_or_update(prefix, None, None))?;
+                rt.block_on(manager.install_english_pack(prefix))?;
+                if manager.bootstrap_fresh_settings(prefix, profile.translation_provider)? {
+                    Ok(
+                        "DQXClarity and English pack installed with pre-configured settings. Click Open DQXClarity Settings → Game → Add DragonHook once.",
+                    )
+                } else {
+                    Ok("DQXClarity updated. Your existing DQXClarity settings were preserved.")
+                }
             }
             Job::Trial | Job::Expansion => {
                 let backend = engine()?;
@@ -1797,7 +1804,7 @@ mod tests {
         assert!(auto_joined.contains("Auto-run (/r)"));
         let (_, menu_lines) = HelpTopic::EnglishMenus.content();
         let menu_joined = menu_lines.join(" ");
-        assert!(menu_joined.contains("Language"));
+        assert!(menu_joined.contains("Add DragonHook"));
         assert!(menu_joined.contains("Download"));
         assert!(menu_joined.contains("checkbox"));
         assert!(menu_joined.contains("Game/mods"));
@@ -1810,6 +1817,19 @@ mod tests {
         let _ = s.update(Message::ToggleHelp(HelpTopic::EasyPlay));
         let _ = s.update(Message::Screen(Screen::Settings));
         assert!(s.expanded_help.is_none());
+    }
+
+    #[test]
+    fn autorun_persists_from_home_via_save() {
+        let (_tmp, paths, mut s) = fixture();
+        s.screen = Screen::Home;
+        assert!(!s.profile().clarity_autorun);
+        let _ = s.update(Message::Autorun);
+        assert!(s.profile().clarity_autorun);
+        assert!(!s.saved && s.allowed(Job::Save));
+        s.run(Job::Save).unwrap();
+        let reloaded = Setup::load(&paths).unwrap();
+        assert!(reloaded.profile().clarity_autorun);
     }
 
     #[test]
