@@ -1,19 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 48" shape-rendering="crispEdges">
-  <!-- Hand-drawn menu ornament on a 40 × 48 grid. -->
-  <path fill="#282936" d="M10 43h20v1h4v1H6v-1h4z"/>
-  <g fill="#268568">
-    <path d="M12 24h16v6h-3v7h-4v-6h-2v8h-4v-7h-3z"/>
-    <path id="curl" d="M10 23h5v6h-2v3h-2v2H5v-1H3v-5h1v-2h3v4h2v-3h1z"/>
-    <use href="#curl" transform="translate(40 0) scale(-1 1)"/>
+  <!-- 40 by 48 grid, displayed at twice the native size. -->
+  <!-- Outer tendrils curl back behind the longer pair. -->
+  <g id="outer">
+    <path fill="#062333" d="M12 20h7v7h-3v4h-2v2h-2v2H9v1H5v-1H3v-3h2v-2H4v-3h3v-2h2v-2h3z"/>
+    <path fill="#0e5261" d="M13 22h4v4h-2v4h-2v2h-2v2H5v-1h3v-3H6v-2h2v-2h2v-2h3z"/>
+    <path fill="#21877f" d="M12 24h2v4h-2v3h-2v2H7v-1h2v-3h1v-3h2z"/>
+    <path fill="#68bf9c" d="M12 25h1v2h-1zM9 30h1v1H9z"/>
   </g>
-  <g fill="#70db85">
-    <path id="arm" d="M11 24h3v4h-2v3h-2v1H5v-1H4v-3h1v-1h2v3h3v-3h1z"/>
-    <use href="#arm" transform="translate(40 0) scale(-1 1)"/>
-    <path d="M15 26h3v9h-1v3h-2v-1h-1v-4h1zM21 26h3v6h2v3h-1v1h-3v-2h-1z"/>
-  </g>
-  <path fill="#a82e3b" d="M19 4h2v3h2v2h3v2h3v2h2v3h2v7h-2v2h-3v1h-4v1h-8v-1h-4v-1H9v-2H7v-7h2v-3h2v-2h3V9h3V7h2z"/>
-  <path fill="#f45139" d="M19 4h2v3h2v2h3v2h2v2h2v3h1v6h-2v1h-3v1H14v-1h-3v-1H9v-7h1v-2h2v-2h2V9h3V7h2z"/>
-  <path fill="#ff9763" d="M19 6h1v3h-2v2h-3v2h-2v2h-2v-2h1v-2h3v-1h2V8h2z"/>
-  <path fill="#fffbea" d="M12 13h2v2h-2zM15 14h3v1h1v4h-1v1h-3v-1h-1v-4h1zM22 14h3v1h1v4h-1v1h-3v-1h-1v-4h1z"/>
-  <path fill="#14111d" d="M16 16h2v3h-2zM22 16h2v3h-2zM13 20h2v1h2v1h6v-1h2v-1h2v2h-2v1h-2v1h-6v-1h-2v-1h-2z"/>
+  <use href="#outer" transform="translate(40 -1) scale(-1 1)"/>
+  <path fill="#061c2c" d="M12 20h16v4h2v4h1v4h2v3h1v3h-4v-1h-2v-3h-1v-3h-2v3h1v6h-2v3h-4v-4h1v-5h-2v4h-1v4h2v4h-5v-2h-2v-4h-1v-5h1v-3h-1v3h-2v3H6v-3h1v-2h2v-4h2v-5h1z"/>
+  <path fill="#0e5261" d="M13 22h14v2h2v5h1v4h2v2h1v2h-2v-1h-2v-3h-1v-3h-2v-3h-2v4h1v8h-2v3h-2v-3h1v-6h-1v-4h-2v4h-1v4h-1v5h2v3h-3v-2h-2v-4h-1v-5h2v-5h1v-4h-1v4h-2v3h-2v3H9v2H7v-2h1v-1h2v-5h2v-4h1z"/>
+  <path fill="#21877f" d="M14 23h2v4h-2v3h-2v4h-2v2H8v-1h1v-2h2v-4h2v-4h1zM17 26h2v5h-2v6h-1v5h2v2h-2v-1h-1v-3h-1v-6h1v-3h2zM21 23h2v6h1v5h-2v-4h-1zM23 35h1v4h-2v2h-1v-2h1v-3h1zM26 24h2v5h1v3h1v2h-2v-3h-1v-3h-1zM30 34h2v2h-2z"/>
+  <path fill="#68bf9c" d="M14 24h1v4h-1v2h-2v-2h1v-2h1zM10 32h1v2h-1v1H9v-2h1zM15 34h1v7h-1zM16 41h1v2h-1zM21 25h2v5h-1v-2h-1zM22 31h1v2h-1zM22 38h1v2h-1zM26 25h1v3h-1zM28 30h1v2h-1z"/>
+  <path fill="#c0e4b3" d="M13 27h1v2h-1zM21 26h1v2h-1zM15 38h1v2h-1zM9 34h1v1H9z"/>
+  <!-- Rounded cap with a dark rim and stepped reflected light. -->
+  <path fill="#520e29" d="M16 1h8v1h3v2h3v2h2v3h2v3h2v3h1v4h-1v2h-2v1h-3v1h-4v1H13v-1H9v-1H6v-1H4v-2H3v-4h1v-3h2V9h2V6h2V4h3V2h3z"/>
+  <path fill="#a31c28" d="M16 2h8v1h3v2h3v2h2v3h1v2h2v3h1v4h-2v2h-4v1H10v-1H6v-2H4v-4h1v-3h2V9h2V7h2V5h2V4h3z"/>
+  <path fill="#73112c" d="M26 6h2v2h2v4h2v3h2v4h-2v2h-5v1h-5v-1h3v-1h2v-2h1v-7h-1V8h-1zM9 13h2v2h-1v4h2v2H8v-2H7v-4h2z"/>
+  <path fill="#d83c20" d="M16 2h8v1h3v2h3v2h1v2h-2V7h-2V6h-3V5h-4v1h-2v3h-3v1h-3v2H9v2H7v4h1v2h3v1h5v1h-6v-1H6v-2H4v-4h1v-3h2V9h2V7h2V5h2V4h3zM32 11h1v2h2v2h1v4h-2v2h-4v-1h3v-2h1v-4h-2z"/>
+  <path fill="#f17939" d="M15 4h11v1h2v1h-4V5h-5v2h-2v2h-3v1h-3v2H8v2H6v4h1v2H5v-2H4v-3h2v-3h2V9h2V7h2V5h3zM34 15h1v3h-1v1h-1v-2h1z"/>
+  <path fill="#ffaf61" d="M16 4h7v1h-5v2h-2v2h-5V8h1V6h2V5h2zM8 11h3v1H9v1H7v2H6v2H5v-3h2v-2h1zM7 20h3v1H7z"/>
+  <path fill="#ffe095" d="M13 5h3v1h1v2h-1v1h-3V8h-1V6h1zM9 9h2v2H9zM5 15h1v2H5z"/>
+  <path fill="#fff8df" d="M13 6h3v2h-3zM9 9h1v1H9z"/>
+  <!-- Eyes and smile -->
+  <path fill="#a9e1df" d="M15 12h3v1h1v3h-1v1h-3v-1h-1v-3h1zM22 12h3v1h1v3h-1v1h-3v-1h-1v-3h1z"/>
+  <path fill="#f4f9e7" d="M15 12h3v1h-3v2h-1v-2h1zM22 12h3v1h-3v2h-1v-2h1z"/>
+  <path fill="#121326" d="M16 13h2v3h-2zM22 13h2v3h-2z"/>
+  <path fill="#240e21" d="M14 18h2v1h2v1h4v-1h2v-1h2v1h-1v1h-2v1h-6v-1h-2v-1h-1z"/>
 </svg>

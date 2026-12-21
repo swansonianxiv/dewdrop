@@ -46,7 +46,7 @@ impl Icon {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#FFFFFF"><path d="M3 1h2v2h3v2h3v2h3v2h-3v2H8v2H5v2H3Z"/></svg>"##
             }
             Self::Check => {
-                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="m5.3 8.2 1.9 1.9 3.6-3.9"/></svg>"##
+                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#FFFFFF" d="M1 8l2-2 4 4 6-6 2 2-8 8z"/></svg>"##
             }
             Self::Alert => {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 14 13H2L8 2.5Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.3" r="0.35" fill="#FFFFFF"/></svg>"##
