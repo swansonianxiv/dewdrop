@@ -152,6 +152,13 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
     }
     let rail = rail
         .push(space().height(Fill))
+        .push(
+            iced::widget::svg(iced::widget::svg::Handle::from_memory(
+                include_bytes!("cureslime.svg").as_slice(),
+            ))
+            .width(Fill)
+            .height(96),
+        )
         .push(subtle_divider())
         .push(space().height(8))
         .push(sidebar_button(

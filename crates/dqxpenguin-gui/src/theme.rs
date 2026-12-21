@@ -1,4 +1,4 @@
-//! Astoltia Dusk
+//! Classic
 use crate::{
     app::Message,
     views::icons::{self, Icon},
@@ -12,30 +12,28 @@ use iced::{
     },
 };
 
-pub const CANVAS: Color = color!(0x131A26);
-pub const CARD: Color = color!(0x1B2434);
-pub const LINE: Color = color!(0x2D3B52);
-pub const INSET: Color = color!(0x141C2B);
-pub const HOVER_BG: Color = color!(0x222D40);
-pub const HOVER_LINE: Color = color!(0x425472);
-pub const PRESS_BG: Color = color!(0x101724);
-pub const BLUE: Color = color!(0x2063D6);
-pub const BLUE_LIGHT: Color = color!(0x4F97FF);
-pub const GOLD: Color = color!(0xD9A441);
-pub const GREEN: Color = color!(0x2F9E66);
-pub const AMBER: Color = color!(0xE0912C);
-pub const RED: Color = color!(0xD64545);
-pub const IVORY: Color = color!(0xF3F5F9);
-pub const MUTED: Color = color!(0xAAB6C8);
-pub const SUBTLE: Color = color!(0x7B889E);
+pub const CANVAS: Color = color!(0x101119);
+pub const CARD: Color = color!(0x07080D);
+pub const LINE: Color = color!(0x444550);
+pub const INSET: Color = color!(0x0C0D13);
+pub const HOVER_BG: Color = color!(0x262733);
+pub const HOVER_LINE: Color = color!(0xBEC0CE);
+pub const PRESS_BG: Color = color!(0x181922);
+pub const GOLD: Color = color!(0xF6D577);
+pub const GREEN: Color = color!(0x86DBA2);
+pub const AMBER: Color = color!(0xF8B865);
+pub const RED: Color = color!(0xFF8C84);
+pub const IVORY: Color = color!(0xFFFEF8);
+pub const MUTED: Color = color!(0xC6C7D2);
+pub const SUBTLE: Color = color!(0xA2A4B6);
 
-pub fn dusk() -> Theme {
+pub fn classic() -> Theme {
     Theme::custom(
-        "Astoltia Dusk",
+        "Classic",
         Palette {
             background: CANVAS,
             text: IVORY,
-            primary: BLUE,
+            primary: GOLD,
             success: GREEN,
             warning: AMBER,
             danger: RED,
@@ -45,6 +43,7 @@ pub fn dusk() -> Theme {
 
 pub fn heading<'a>(label: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
     text(label.into()).size(size).font(Font {
+        family: font::Family::Monospace,
         weight: font::Weight::Semibold,
         ..Font::DEFAULT
     })
@@ -68,7 +67,7 @@ pub fn brand() -> Element<'static, Message> {
     <circle cx="20" cy="21" r="1.35"/><circle cx="28" cy="21" r="1.35"/></svg>"##
             .as_slice(),
     );
-    row![svg(mark).width(36).height(42), heading("DQXPenguin", 20)]
+    row![svg(mark).width(36).height(44), heading("DQXPenguin", 20)]
         .spacing(12)
         .align_y(iced::Center)
         .into()
@@ -89,33 +88,35 @@ pub fn panel<'a>(
 ) -> Container<'a, Message> {
     container(content).style(move |_| container::Style {
         background: Some(background.into()),
-        border: edge(line, 8.),
+        border: edge(line, 4.),
         ..Default::default()
     })
 }
 
 pub fn card<'a>(content: impl Into<Element<'a, Message>>) -> Container<'a, Message> {
-    container(content)
-        .width(Fill)
-        .padding(20)
-        .style(|_| container::Style {
-            background: Some(CARD.into()),
-            border: edge(LINE, 12.),
-            ..Default::default()
-        })
+    // Two nested rules keep the command window frame crisp at small sizes.
+    container(
+        panel(content, CARD, IVORY.scale_alpha(0.48))
+            .padding(16)
+            .width(Fill),
+    )
+    .width(Fill)
+    .padding(4)
+    .style(|_| container::Style {
+        background: Some(CARD.into()),
+        border: Border {
+            width: 2.,
+            ..edge(IVORY, 10.)
+        },
+        ..Default::default()
+    })
 }
 
 pub fn badge<'a>(
     text_label: impl Into<std::borrow::Cow<'a, str>>,
     accent: Color,
 ) -> Container<'a, Message> {
-    container(label(text_label, 12).color(IVORY))
-        .padding([4, 8])
-        .style(move |_| container::Style {
-            background: Some(accent.scale_alpha(0.16).into()),
-            border: edge(accent.scale_alpha(0.75), 6.),
-            ..Default::default()
-        })
+    container(label(text_label, 13).color(accent))
 }
 
 pub fn sidebar<'a>(content: impl Into<Element<'a, Message>>) -> Container<'a, Message> {
@@ -144,29 +145,25 @@ pub fn nav_item<'a>(
     msg: Option<Message>,
 ) -> Button<'a, Message> {
     let icon_tint = if selected {
-        BLUE_LIGHT
+        GOLD
     } else if msg.is_some() {
         MUTED
     } else {
         SUBTLE
     };
     button(
-        row![icons::icon(kind, icon_tint, 16), label(text_label, 14)]
+        row![icons::icon(kind, icon_tint, 16), heading(text_label, 15)]
             .spacing(12)
             .align_y(Center),
     )
-    .padding(12)
+    .padding([8, 12])
     .width(Fill)
     .on_press_maybe(msg)
     .style(move |_, status| {
         use button::Status::*;
         let (bg, fg, border_color) = match (status, selected) {
             (Pressed, _) => (Some(PRESS_BG.into()), IVORY, LINE),
-            (_, true) => (
-                Some(BLUE_LIGHT.scale_alpha(0.14).into()),
-                IVORY,
-                BLUE_LIGHT.scale_alpha(0.45),
-            ),
+            (_, true) => (Some(CARD.into()), GOLD, IVORY),
             (Hovered, false) => (Some(HOVER_BG.into()), IVORY, Color::TRANSPARENT),
             (Disabled, false) => (None, SUBTLE, Color::TRANSPARENT),
             (Active, false) => (None, MUTED, Color::TRANSPARENT),
@@ -174,7 +171,7 @@ pub fn nav_item<'a>(
         button::Style {
             background: bg,
             text_color: fg,
-            border: edge(border_color, 8.),
+            border: edge(border_color, 4.),
             ..Default::default()
         }
     })
@@ -201,7 +198,7 @@ pub fn status_row<'a>(
 }
 
 pub fn primary_play<'a>(text_label: &'a str, msg: Option<Message>) -> Button<'a, Message> {
-    let icon_tint = if msg.is_some() { IVORY } else { SUBTLE };
+    let icon_tint = if msg.is_some() { CARD } else { SUBTLE };
     button(
         row![
             icons::icon(Icon::Play, icon_tint, 16),
@@ -216,14 +213,14 @@ pub fn primary_play<'a>(text_label: &'a str, msg: Option<Message>) -> Button<'a,
         use button::Status::*;
         let (bg, fg, line) = match status {
             Disabled => (INSET, SUBTLE, LINE),
-            Pressed => (color!(0x1A53B8), IVORY, BLUE),
-            Hovered => (color!(0x2B72E8), IVORY, BLUE_LIGHT),
-            Active => (BLUE, IVORY, BLUE),
+            Pressed => (color!(0xDAB765), CARD, GOLD),
+            Hovered => (IVORY, CARD, IVORY),
+            Active => (GOLD, CARD, GOLD),
         };
         button::Style {
             background: Some(bg.into()),
             text_color: fg,
-            border: edge(line, 8.),
+            border: edge(line, 4.),
             ..Default::default()
         }
     })
@@ -250,7 +247,7 @@ fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
                 if pressed {
                     PRESS_BG
                 } else if selected {
-                    BLUE_LIGHT.scale_alpha(0.14)
+                    GOLD.scale_alpha(0.14)
                 } else if hovered {
                     HOVER_BG
                 } else {
@@ -260,7 +257,7 @@ fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
             ),
             border: edge(
                 if selected {
-                    BLUE_LIGHT
+                    GOLD
                 } else if hovered || pressed {
                     HOVER_LINE
                 } else {
@@ -321,7 +318,7 @@ pub fn switch<'a>(
         .spacing(12)
         .align_y(Center),
     )
-    .padding(12)
+    .padding([8, 12])
     .width(Fill)
     .on_press_maybe(msg)
     .style(tile(on))
@@ -338,12 +335,12 @@ pub fn danger(text_label: &str, message: Option<Message>) -> Button<'_, Message>
                 Disabled => (INSET, SUBTLE, LINE),
                 Hovered => (color!(0xE35D5D), color!(0x140808), RED),
                 Pressed => (color!(0xB63636), IVORY, RED),
-                Active => (RED, IVORY, RED),
+                Active => (RED, CARD, RED),
             };
             button::Style {
                 background: Some(bg.into()),
                 text_color: fg,
-                border: edge(line, 8.),
+                border: edge(line, 4.),
                 ..Default::default()
             }
         })
@@ -361,17 +358,17 @@ pub fn field<'a>(
         .style(|_, status| {
             use text_input::Status::*;
             let line = match status {
-                Focused { .. } => BLUE_LIGHT,
+                Focused { .. } => GOLD,
                 Hovered => HOVER_LINE,
                 Active | Disabled => LINE,
             };
             text_input::Style {
                 background: INSET.into(),
-                border: edge(line, 8.),
+                border: edge(line, 4.),
                 icon: MUTED,
                 placeholder: SUBTLE,
                 value: if status == Disabled { MUTED } else { IVORY },
-                selection: BLUE_LIGHT.scale_alpha(0.35),
+                selection: GOLD.scale_alpha(0.35),
             }
         })
 }
@@ -399,9 +396,9 @@ pub fn action(text_label: &str, message: Option<Message>, primary: bool) -> Butt
             use button::Status::*;
             let (bg, fg, line) = match (status, primary) {
                 (Disabled, _) => (INSET, SUBTLE, LINE),
-                (Pressed, true) => (color!(0x1A53B8), IVORY, BLUE),
-                (Hovered, true) => (color!(0x2B72E8), IVORY, BLUE_LIGHT),
-                (_, true) => (BLUE, IVORY, BLUE),
+                (Pressed, true) => (color!(0xDAB765), CARD, GOLD),
+                (Hovered, true) => (IVORY, CARD, IVORY),
+                (_, true) => (GOLD, CARD, GOLD),
                 (Pressed, false) => (PRESS_BG, IVORY, HOVER_LINE),
                 (Hovered, false) => (HOVER_BG, IVORY, HOVER_LINE),
                 _ => (CARD, IVORY, LINE),
@@ -409,7 +406,7 @@ pub fn action(text_label: &str, message: Option<Message>, primary: bool) -> Butt
             button::Style {
                 background: Some(bg.into()),
                 text_color: fg,
-                border: edge(line, 8.),
+                border: edge(line, 4.),
                 ..Default::default()
             }
         })

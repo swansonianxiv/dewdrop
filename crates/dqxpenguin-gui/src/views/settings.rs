@@ -82,7 +82,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let p = s.profile();
     let idle = !s.busy();
     let mut general = column![
-        heading("Game folder", 16),
+        heading("Selected game folder", 16),
         panel(
             text(p.prefix_dir.display().to_string())
                 .size(13)
@@ -110,12 +110,14 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             let mut chips = row![].spacing(8);
             for item in others {
                 chips = chips.push(chip(
-                    format!("Use detected: {}", item.prefix_dir.display()),
+                    format!("Use {}", item.prefix_dir.display()),
                     false,
                     idle.then_some(Message::SelectDiscovered(item.prefix_dir.clone())),
                 ));
             }
-            general = general.push(chips.wrap());
+            general = general
+                .push(heading("Games found in other folders", 14))
+                .push(chips.wrap());
         }
     }
     general = general.push(subtle_divider()).push(switch(
@@ -142,6 +144,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 s.expanded_help,
             ))
             .push(heading("Translation provider", 16))
+            .push(text(wizard::PROVIDER_HINT).size(13).color(MUTED))
             .push(choices.wrap())
             .push(
                 panel(
@@ -159,18 +162,11 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 .width(Fill),
             )
             .push(switch(
-                "Auto-run (/r)",
-                "Skip DQXClarity's settings screen on Play in English (use Open DQXClarity Settings on Home to reconfigure).",
+                "Skip DQXClarity settings on launch",
+                "When you choose Play in English, DQXClarity skips its settings screen. You can still open DQXClarity settings from Home.",
                 p.clarity_autorun,
                 idle.then_some(Message::Autorun),
-            ))
-            .push(
-                text(
-                    "Pre-configured for fresh DQXClarity installs. Existing DQXClarity installs keep their own settings.",
-                )
-                .size(13)
-                .color(MUTED),
-            );
+            ));
     }
 
     let deps = s.check.as_ref().map(|c| &c.report.dependencies);
@@ -194,7 +190,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         ),
         notice_with_help(
             "Gamescope keeps window scaling predictable on Steam Deck. Desktop users can turn it off for native resolution.",
-            BLUE_LIGHT,
+            GOLD,
             HelpTopic::Gamescope,
             s.expanded_help,
         ),
@@ -228,8 +224,8 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         }
         if deps.multi_gpu_detected || p.dri_prime.is_some() || p.dxvk_device_filter.is_some() {
             graphics = graphics.push(notice_with_help(
-                "Leave GPU overrides blank for the system default, or click your faster card above on dual-GPU PCs.",
-                BLUE_LIGHT,
+                "Choose a graphics card above or leave both fields blank to use the system default.",
+                GOLD,
                 HelpTopic::GpuSelection,
                 s.expanded_help,
             ));
@@ -307,7 +303,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
         .spacing(8)
         .wrap(),
         subtle_divider(),
-        heading("Managed releases", 16),
+        heading("Compatibility engine versions", 16),
         notice_with_help(
             "Create a metadata snapshot before switching versions — newer engines can alter compatibility files.",
             AMBER,
@@ -395,7 +391,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                 }
                 if state.previous_proton_id.is_some() {
                     engine = engine.push(action(
-                        "Rollback Previous Proton",
+                        "Restore Previous Proton",
                         s.start(Job::Rollback),
                         false,
                     ));
@@ -456,7 +452,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                 heading("Proton troubleshooting", 16),
                 notice_with_help(
                     "Leave these off during normal play unless diagnosing a controller, launch, or graphics issue.",
-                    BLUE_LIGHT,
+                    GOLD,
                     HelpTopic::ProtonTroubleshooting,
                     s.expanded_help,
                 ),

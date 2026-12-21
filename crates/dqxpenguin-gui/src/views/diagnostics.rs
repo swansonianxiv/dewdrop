@@ -59,12 +59,12 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let mut body = column![
         callout(
             row![
-                icons::icon(Icon::Shield, BLUE_LIGHT, 16),
+                icons::icon(Icon::Shield, GOLD, 16),
                 text(notice).size(13).color(IVORY).width(Fill),
             ]
             .spacing(12)
             .align_y(Center),
-            BLUE_LIGHT,
+            GOLD,
         ),
         row![
             action("Generate / Refresh Preview", s.start(Job::Preview), true),
@@ -136,7 +136,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     bullet_list(
                         "Never included",
                         Icon::Shield,
-                        BLUE_LIGHT,
+                        GOLD,
                         &[
                             "Square Enix logins or passwords",
                             "DQXClarity API keys or user_settings.ini",

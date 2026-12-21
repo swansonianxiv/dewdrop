@@ -15,7 +15,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let mut body = column![card(
         column![
             row![
-                icons::icon(Icon::Folder, BLUE_LIGHT, 16),
+                icons::icon(Icon::Folder, GOLD, 16),
                 heading(format!("Game folder · {}", s.name()), 16),
             ]
             .spacing(8)

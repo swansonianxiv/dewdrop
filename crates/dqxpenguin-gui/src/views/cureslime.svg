@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 48" shape-rendering="crispEdges">
+  <!-- Hand-drawn menu ornament on a 40 × 48 grid. -->
+  <path fill="#282936" d="M10 43h20v1h4v1H6v-1h4z"/>
+  <g fill="#268568">
+    <path d="M12 24h16v6h-3v7h-4v-6h-2v8h-4v-7h-3z"/>
+    <path id="curl" d="M10 23h5v6h-2v3h-2v2H5v-1H3v-5h1v-2h3v4h2v-3h1z"/>
+    <use href="#curl" transform="translate(40 0) scale(-1 1)"/>
+  </g>
+  <g fill="#70db85">
+    <path id="arm" d="M11 24h3v4h-2v3h-2v1H5v-1H4v-3h1v-1h2v3h3v-3h1z"/>
+    <use href="#arm" transform="translate(40 0) scale(-1 1)"/>
+    <path d="M15 26h3v9h-1v3h-2v-1h-1v-4h1zM21 26h3v6h2v3h-1v1h-3v-2h-1z"/>
+  </g>
+  <path fill="#a82e3b" d="M19 4h2v3h2v2h3v2h3v2h2v3h2v7h-2v2h-3v1h-4v1h-8v-1h-4v-1H9v-2H7v-7h2v-3h2v-2h3V9h3V7h2z"/>
+  <path fill="#f45139" d="M19 4h2v3h2v2h3v2h2v2h2v3h1v6h-2v1h-3v1H14v-1h-3v-1H9v-7h1v-2h2v-2h2V9h3V7h2z"/>
+  <path fill="#ff9763" d="M19 6h1v3h-2v2h-3v2h-2v2h-2v-2h1v-2h3v-1h2V8h2z"/>
+  <path fill="#fffbea" d="M12 13h2v2h-2zM15 14h3v1h1v4h-1v1h-3v-1h-1v-4h1zM22 14h3v1h1v4h-1v1h-3v-1h-1v-4h1z"/>
+  <path fill="#14111d" d="M16 16h2v3h-2zM22 16h2v3h-2zM13 20h2v1h2v1h6v-1h2v-1h2v2h-2v1h-2v1h-6v-1h-2v-1h-2z"/>
+</svg>

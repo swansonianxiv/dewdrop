@@ -53,7 +53,7 @@ impl Step {
             ),
             Self::Check => (
                 "System Check",
-                "System Pre-Flight Check",
+                "System Check",
                 "Review your computer and the selected game folder before setup.",
             ),
             Self::Install => (
@@ -83,34 +83,26 @@ fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Butt
     let indicator: Element<'a, Message> = if is_done {
         icons::icon(Icon::Check, GREEN, 16)
     } else {
-        container(
-            label(format!("{:02}", step.index() + 1), 12).color(if is_current {
-                BLUE_LIGHT
-            } else {
-                SUBTLE
-            }),
-        )
-        .width(20)
-        .align_x(Center)
-        .into()
+        label(format!("{:02}", step.index() + 1), 12)
+            .color(if is_current { GOLD } else { SUBTLE })
+            .into()
     };
     button(
-        row![indicator, label(step.copy().0, 14)]
-            .spacing(12)
-            .align_y(Center),
+        row![
+            container(indicator).width(20).align_x(Center),
+            heading(step.copy().0, 15)
+        ]
+        .spacing(8)
+        .align_y(Center),
     )
-    .padding(12)
+    .padding([8, 10])
     .width(Fill)
     .on_press_maybe(can_move.then_some(Message::Step(step)))
     .style(move |_, status| {
         use button::Status::*;
         let (bg, fg, border_color) = match (status, is_current) {
-            (Pressed, _) => (Some(PRESS_BG.into()), IVORY, LINE),
-            (_, true) => (
-                Some(BLUE_LIGHT.scale_alpha(0.14).into()),
-                IVORY,
-                BLUE_LIGHT.scale_alpha(0.45),
-            ),
+            (_, true) => (Some(CARD.into()), GOLD, IVORY),
+            (Pressed, false) => (Some(PRESS_BG.into()), IVORY, LINE),
             (Hovered, false) => (Some(HOVER_BG.into()), IVORY, Color::TRANSPARENT),
             (Disabled, false) => (None, SUBTLE, Color::TRANSPARENT),
             (Active, false) => (None, MUTED, Color::TRANSPARENT),
@@ -121,7 +113,7 @@ fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Butt
             border: Border {
                 color: border_color,
                 width: 1.,
-                radius: 8.into(),
+                radius: 3.into(),
             },
             ..Default::default()
         }
@@ -273,7 +265,7 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         status_row(
             Icon::Check,
             GREEN,
-            "Existing Game Files",
+            "Game files in this folder",
             "You can use this installation.",
             "Found",
             GREEN,
@@ -282,8 +274,8 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         status_row(
             Icon::Folder,
             SUBTLE,
-            "Existing Game Files",
-            "Choose a different folder or start a new trial.",
+            "Game files in this folder",
+            "For a new trial, you can keep this folder.",
             "Not found",
             SUBTLE,
         )
@@ -350,7 +342,7 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     ]
     .spacing(8);
     if !s.busy() {
-        controls = controls.push(action("Re-scan Folder", Some(Message::Scan), false));
+        controls = controls.push(action("Check Folder", Some(Message::Scan), false));
     }
 
     let selected_card = card(
@@ -367,7 +359,7 @@ fn folder(s: &Setup) -> Element<'_, Message> {
             .width(Fill),
             controls.wrap(),
             text(
-                "Pick the prefix folder, drive_c, or DRAGON QUEST X folder — DQXPenguin finds the installation automatically."
+                "For an existing game, choose DRAGON QUEST X, drive_c, or the folder containing drive_c."
             )
             .size(13)
             .color(MUTED)
@@ -376,22 +368,16 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     );
 
     let detected_card = (!detected.is_empty()).then(|| {
-        let heading_text = if !s.game() {
-            "Found on this computer"
-        } else {
-            "Other installations detected"
-        };
-        let mut list = column![heading(heading_text, 16)].spacing(12);
-        if !s.game() {
-            list = list.push(
-                text("DQXPenguin found an existing Dragon Quest X installation on this computer.")
-                    .size(13)
-                    .color(MUTED),
-            );
-        }
+        let mut list = column![
+            heading("Games found on this computer", 16),
+            text("Choose a game to select its folder and check for saves.")
+                .size(13)
+                .color(MUTED)
+        ]
+        .spacing(8);
         for item in detected {
             let mut meta = row![
-                icons::icon(Icon::Folder, BLUE_LIGHT, 16),
+                icons::icon(Icon::Folder, GOLD, 16),
                 text(item.prefix_dir.display().to_string())
                     .size(13)
                     .color(IVORY)
@@ -408,7 +394,7 @@ fn folder(s: &Setup) -> Element<'_, Message> {
                     row![
                         meta,
                         action(
-                            "Use This Installation",
+                            "Use This Game",
                             (!s.busy())
                                 .then_some(Message::SelectDiscovered(item.prefix_dir.clone())),
                             !s.game()
@@ -460,7 +446,10 @@ fn folder(s: &Setup) -> Element<'_, Message> {
         ));
     }
 
-    body.push(card(folder_checks(s))).into()
+    body.push(card(
+        column![heading("Selected folder checks", 16), folder_checks(s)].spacing(12),
+    ))
+    .into()
 }
 
 fn option<'a>(
@@ -476,7 +465,7 @@ fn option<'a>(
                 .width(Fill),
             badge(
                 if selected { "Selected" } else { "Select" },
-                if selected { BLUE_LIGHT } else { SUBTLE }
+                if selected { GOLD } else { SUBTLE }
             )
         ]
         .align_y(Center)
@@ -497,7 +486,7 @@ fn edition(s: &Setup) -> Element<'_, Message> {
             Message::Edition(Edition::Trial)
         ),
         option(
-            "Existing Install / Expansion Installer",
+            "Existing Game or Expansion",
             "Use the game in your selected folder. Expansions require the base game.",
             !trial,
             Message::Edition(Edition::Existing)
@@ -560,9 +549,11 @@ fn edition(s: &Setup) -> Element<'_, Message> {
     body.into()
 }
 
+pub(super) const PROVIDER_HINT: &str = "This choice applies only to a fresh DQXClarity install. To change an existing provider, open DQXClarity settings.";
+
 pub(crate) fn provider_notes(provider: &TranslationProviderInfo) -> &'static str {
     if provider.kind == TranslationProviderKind::Ollama {
-        "Use 127.0.0.1:11434. The web pipe times out after 6 s, so slower translations may be lost."
+        "Use 127.0.0.1:11434. Translations that take longer than 6 s may be lost."
     } else {
         provider.notes
     }
@@ -613,7 +604,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
             Message::Clarity(false)
         ),
         option(
-            "English Translation (DQXClarity — Optional)",
+            "English with DQXClarity",
             "Use a third-party tool for English text.",
             enabled,
             Message::Clarity(true)
@@ -644,7 +635,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
             ))
             .push(heading("Translation provider", 16))
             .push(
-                text("This saves a preference in DQXPenguin. Select the same provider in DQXClarity.")
+                text(PROVIDER_HINT)
                     .size(13)
                     .color(MUTED),
             )
@@ -661,7 +652,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
                 column![
                     row![
                         label(provider.display_name, 14).width(Fill),
-                        badge(tier, if selected { BLUE_LIGHT } else { SUBTLE })
+                        badge(tier, if selected { GOLD } else { SUBTLE })
                     ]
                     .spacing(12)
                     .align_y(Center),
@@ -784,7 +775,7 @@ fn check(s: &Setup) -> Element<'_, Message> {
         if has_system_note {
             system_card = system_card.push(notice_with_help(
                 "One or more checks need attention — learn what they mean before continuing.",
-                BLUE_LIGHT,
+                GOLD,
                 HelpTopic::SystemChecks,
                 s.expanded_help,
             ));
@@ -837,15 +828,11 @@ fn check(s: &Setup) -> Element<'_, Message> {
 fn install(s: &Setup) -> Element<'_, Message> {
     let run = |job| s.allowed(job).then_some(Message::Start(job));
     let mut actions = row![
-        action("Save Configuration", run(Job::Save), !s.saved),
-        action(
-            "Re-scan Folder",
-            (!s.busy()).then_some(Message::Scan),
-            false
-        )
+        action("Save Settings", run(Job::Save), !s.saved),
+        action("Check Folder", (!s.busy()).then_some(Message::Scan), false)
     ]
     .spacing(8);
-    let mut hint = "Save your configuration and confirm the game files to finish.";
+    let mut hint = "Save your settings and confirm the game files to finish.";
     match s.edition {
         Edition::Trial if !s.game() => {
             actions = actions.push(action("Install Free Trial", run(Job::Trial), s.saved));
@@ -860,14 +847,10 @@ fn install(s: &Setup) -> Element<'_, Message> {
         _ => {}
     }
     if s.profile().clarity_enabled {
-        actions = actions.push(action(
-            "Install DQXClarity (Isolated)",
-            run(Job::Clarity),
-            false,
-        ));
+        actions = actions.push(action("Install DQXClarity", run(Job::Clarity), false));
     }
     if s.check.is_none() && !s.scanning {
-        hint = "Re-scan the folder before installing.";
+        hint = "Choose Check Folder before installing.";
     }
     if let Some(check) = &s.check {
         if !check.engine && (!s.game() || s.expansion.is_some()) {
@@ -878,14 +861,14 @@ fn install(s: &Setup) -> Element<'_, Message> {
         }
     }
     if s.can_finish() && (s.expansion.is_none() || s.check.as_ref().is_some_and(|c| c.engine)) {
-        hint = "Configuration saved and game files detected. You can finish setup.";
+        hint = "Settings saved and game files detected. You can finish setup.";
     }
 
     let mut checklist = column![
         status_row(
             if s.saved { Icon::Check } else { Icon::Info },
             if s.saved { GREEN } else { AMBER },
-            "Configuration",
+            "Settings",
             if s.saved {
                 "Your preferences are saved."
             } else {
@@ -914,10 +897,10 @@ fn install(s: &Setup) -> Element<'_, Message> {
         let clarity_ok = s.check.as_ref().is_some_and(|c| c.report.clarity.installed);
         checklist = checklist.push(subtle_divider()).push(status_row(
             if clarity_ok { Icon::Check } else { Icon::Info },
-            if clarity_ok { GREEN } else { BLUE_LIGHT },
+            if clarity_ok { GREEN } else { GOLD },
             "DQXClarity (Optional)",
             format!(
-                "Preferred provider: {} · installs separately after game detection.",
+                "Installs separately after game detection · Provider for new installs · {}",
                 provider.display_name
             ),
             if clarity_ok { "Installed" } else { "Optional" },
@@ -1006,8 +989,8 @@ impl Guide {
                 "インストール済",
                 "Insutōru zumi",
                 "Installed (blue OK icon).",
-                BLUE_LIGHT,
-                Some(("Done", BLUE_LIGHT)),
+                GOLD,
+                Some(("Done", GOLD)),
             ),
             entry(
                 "インストール中",
@@ -1036,7 +1019,7 @@ impl Guide {
                 "バージョンアップ進行状況",
                 "Bājon appu shinkō jōkyō",
                 "Update Progress — expect about 30 GB and one restart as the launcher updates itself.",
-                BLUE_LIGHT,
+                GOLD,
                 None,
             ),
             entry("コンフィグ", "Konfigu", "Config Tool.", LINE, None),
@@ -1086,7 +1069,7 @@ impl Guide {
                 LINE,
                 None,
             ),
-            entry("決定", "Kettei", "Confirm & Save.", BLUE_LIGHT, None),
+            entry("決定", "Kettei", "Confirm & Save.", GOLD, None),
             entry("キャンセル", "Kyanseru", "Cancel.", LINE, None),
         ];
         match self {

@@ -200,7 +200,7 @@ pub enum HelpTopic {
     ClaritySafety,
     SimultaneousLaunch,
     EnglishMenus,
-    LanguagePackPlugins,
+    LanguagePackPlugins(Option<usize>),
     SelfUpdate,
     Gamescope,
     GpuSelection,
@@ -235,7 +235,7 @@ impl HelpTopic {
                     "1. To configure or change it manually, click Open DQXClarity Settings on Home.",
                     "2. Open Game → Install Configuration and confirm DQX Folder Path points to your DRAGON QUEST X folder (this unlocks the Launch sub-tab).",
                     "3. Open Game → Launch and check \"Launch DQX Launcher with dqxclarity\" (avoid DirectLogin if you do not want passwords stored in plaintext in user_settings.ini).",
-                    "4. Click Run once to save, then turn on Auto-run (/r) in DQXPenguin and save settings.",
+                    "4. Click Run once to save, then turn on Skip DQXClarity settings on launch in DQXPenguin and save settings.",
                 ],
             ),
             Self::EnglishMenus => (
@@ -244,10 +244,10 @@ impl HelpTopic {
                     "DQXClarity translates the game in two parts: live dialogue comes from your translation service, while static menus, UI, items, skills, and quests come from en.clpk unpacked into Game/mods by DragonHook (version.dll).",
                     "Fresh installs from DQXPenguin download en.clpk and pre-enable it automatically — click Open DQXClarity Settings → Game → Add DragonHook once to install version.dll and unpack en.clpk together.",
                     "If you already had a DQXClarity user_settings.ini before upgrading DQXPenguin, DQXPenguin left it untouched: open DQXClarity → Language, click Download next to English if needed, and check the checkbox to its left so it unpacks into Game/mods.",
-                    "Click Refresh Status in DQXPenguin to confirm English menus are ready, then relaunch the game.",
+                    "Click Refresh Status in DQXPenguin to check for menu files, then relaunch the game.",
                 ],
             ),
-            Self::LanguagePackPlugins => (
+            Self::LanguagePackPlugins(_) => (
                 "Why does this pack mention executable plugins?",
                 &[
                     "A .clpk pack can bundle small Windows DLL helpers (such as textfix.dll or textscroll.dll) alongside translated text to fix formatting and scrolling.",
@@ -1866,7 +1866,7 @@ mod tests {
             HelpTopic::ClaritySafety,
             HelpTopic::SimultaneousLaunch,
             HelpTopic::EnglishMenus,
-            HelpTopic::LanguagePackPlugins,
+            HelpTopic::LanguagePackPlugins(None),
             HelpTopic::SelfUpdate,
             HelpTopic::Gamescope,
             HelpTopic::GpuSelection,
@@ -1883,7 +1883,7 @@ mod tests {
         let (_, auto_lines) = HelpTopic::SimultaneousLaunch.content();
         let auto_joined = auto_lines.join(" ");
         assert!(auto_joined.contains("Launch DQX Launcher with dqxclarity"));
-        assert!(auto_joined.contains("Auto-run (/r)"));
+        assert!(auto_joined.contains("Skip DQXClarity settings on launch"));
         let (_, menu_lines) = HelpTopic::EnglishMenus.content();
         let menu_joined = menu_lines.join(" ");
         assert!(menu_joined.contains("Add DragonHook"));
@@ -2000,7 +2000,7 @@ mod tests {
         let pixels = Size::new(size.width as u32, size.height as u32);
         let bounds = Rectangle::with_size(size);
         let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, 1.0);
-        let theme = crate::theme::dusk();
+        let theme = crate::theme::classic();
         let style = iced_renderer::Style {
             text_color: crate::theme::IVORY,
         };
@@ -2102,7 +2102,7 @@ mod tests {
             let bounds = Rectangle::with_size(size);
             let viewport =
                 iced_tiny_skia::graphics::Viewport::with_physical_size(Size::new(1280, 800), 1.0);
-            let theme = crate::theme::dusk();
+            let theme = crate::theme::classic();
             let style = iced_renderer::Style {
                 text_color: crate::theme::IVORY,
             };
