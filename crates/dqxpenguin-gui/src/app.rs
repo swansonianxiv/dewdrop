@@ -880,7 +880,7 @@ impl Setup {
                 self.job = None;
                 match result {
                     Ok(note) => {
-                        self.notice = Some(note);
+                        self.notice = (!matches!(job, Job::Launch(_))).then_some(note);
                         if job == Job::Save {
                             self.saved = true;
                         }
@@ -1494,7 +1494,11 @@ mod tests {
         let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 16.into());
         #[cfg(feature = "wgpu")]
         let renderer = iced::Renderer::Secondary(renderer);
-        for size in [Size::new(960., 640.), Size::new(1280., 800.)] {
+        for size in [
+            Size::new(960., 640.),
+            crate::INITIAL_SIZE,
+            Size::new(1280., 800.),
+        ] {
             for step in [
                 Step::Folder,
                 Step::Edition,
@@ -1973,6 +1977,12 @@ mod tests {
             .get_mut("default")
             .unwrap()
             .clarity_enabled = true;
+        let saves = s
+            .profile()
+            .prefix_dir
+            .join("drive_c/users/player/Documents/My Games/DRAGON QUEST X");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("save"), b"local").unwrap();
         let mut mc = fake_check(&s);
         {
             let r = &mut Arc::get_mut(&mut mc).unwrap().report;
@@ -1986,10 +1996,10 @@ mod tests {
         s.check = Some(mc);
         let _ = s.update(Message::BannersLoaded(loaded));
 
-        let size = Size::new(1280., 800.);
+        let size = crate::INITIAL_SIZE;
+        let pixels = Size::new(size.width as u32, size.height as u32);
         let bounds = Rectangle::with_size(size);
-        let viewport =
-            iced_tiny_skia::graphics::Viewport::with_physical_size(Size::new(1280, 800), 1.0);
+        let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, 1.0);
         let theme = crate::theme::dusk();
         let style = iced_renderer::Style {
             text_color: crate::theme::IVORY,
@@ -2044,8 +2054,8 @@ mod tests {
             crate::theme::CANVAS,
         );
         let mut file = fs::File::create(out_dir.join("home_live_banners.ppm")).unwrap();
-        writeln!(file, "P6\n1280 800\n255").unwrap();
-        let mut rgb = Vec::with_capacity(1280 * 800 * 3);
+        writeln!(file, "P6\n{} {}\n255", pixels.width, pixels.height).unwrap();
+        let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
         for px in rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&px[..3]);
         }

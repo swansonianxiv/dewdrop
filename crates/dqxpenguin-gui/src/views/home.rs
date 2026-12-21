@@ -13,8 +13,31 @@ use dqxpenguin_core::{
 };
 use iced::{
     Border, Center, ContentFit, Element, Fill,
-    widget::{button, column, container, image, row, text},
+    widget::{button, column, container, image, row, text, tooltip},
 };
+
+fn help_icon(
+    topic: HelpTopic,
+    hint: &'static str,
+    expanded: Option<HelpTopic>,
+) -> Element<'static, Message> {
+    let tint = if expanded == Some(topic) {
+        BLUE_LIGHT
+    } else {
+        MUTED
+    };
+    tooltip(
+        button(icons::icon(Icon::Notice, tint, 20))
+            .padding(8)
+            .style(button::text)
+            .on_press(Message::ToggleHelp(topic)),
+        container(text(hint).size(13))
+            .padding(6)
+            .style(container::rounded_box),
+        tooltip::Position::Top,
+    )
+    .into()
+}
 
 fn banner_card(s: &Setup) -> Option<Element<'_, Message>> {
     if !s.profile().show_banners || s.banners.is_empty() {
@@ -199,19 +222,28 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         .align_y(Center)
     };
 
-    let mut hero =
-        column![header, text(status_detail).size(13).color(MUTED), play_row,].spacing(16);
-
-    if s.check
+    let easy_play = s
+        .check
         .as_ref()
         .is_some_and(|c| c.report.easy_play.is_some())
         || s.official_only
             .as_ref()
-            .is_some_and(|status| status.easy_play)
-    {
-        hero = hero.push(notice_with_help(
-            "Local Easy Play save data detected — learn how to keep characters safe before uninstalling.",
-            AMBER,
+            .is_some_and(|status| status.easy_play);
+    let play_row = if easy_play {
+        play_row.push(help_icon(
+            HelpTopic::EasyPlay,
+            "Local Easy Play data detected",
+            s.expanded_help,
+        ))
+    } else {
+        play_row
+    };
+    let mut hero =
+        column![header, text(status_detail).size(13).color(MUTED), play_row,].spacing(16);
+
+    if easy_play && s.expanded_help == Some(HelpTopic::EasyPlay) {
+        hero = hero.push(super::inset_help(
+            "Local Easy Play data detected. Protect your characters before uninstalling.",
             HelpTopic::EasyPlay,
             s.expanded_help,
         ));
@@ -463,18 +495,23 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             }
         }
         clarity = clarity
-            .push(switch(
+            .push(row![
+                switch(
                 "Auto-run (/r)",
                 "Skip DQXClarity's settings window on Play in English. Saved with your profile.",
                 s.profile().clarity_autorun,
                 idle.then_some(Message::Autorun),
-            ))
-            .push(notice_with_help(
-                "Want one-click English play? Fresh installs pre-enable auto-launch — click Open DQXClarity Settings → Game → Add DragonHook once, then turn on Auto-run (/r).",
-                BLUE_LIGHT,
+            ),
+                help_icon(HelpTopic::SimultaneousLaunch, "How to set up Auto-run", s.expanded_help)
+            ].spacing(8).align_y(Center));
+        if s.expanded_help == Some(HelpTopic::SimultaneousLaunch) {
+            clarity = clarity.push(super::inset_help(
+                "On fresh installs, open DQXClarity Settings → Game → Add DragonHook once before enabling Auto-run.",
                 HelpTopic::SimultaneousLaunch,
                 s.expanded_help,
-            ))
+            ));
+        }
+        clarity = clarity
             .push(notice_with_help(
                 "DQXClarity is optional third-party software. Sign in through the official launcher to avoid storing passwords in plaintext.",
                 AMBER,

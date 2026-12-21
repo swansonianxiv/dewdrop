@@ -15,6 +15,7 @@ pub enum Icon {
     Check,
     Alert,
     Info,
+    Notice,
     Folder,
     Refresh,
     Book,
@@ -49,6 +50,9 @@ impl Icon {
             }
             Self::Alert => {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 14 13H2L8 2.5Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.3" r="0.35" fill="#FFFFFF"/></svg>"##
+            }
+            Self::Notice => {
+                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5"/><circle cx="8" cy="10.8" r="0.35" fill="#FFFFFF"/></svg>"##
             }
             Self::Info => {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 7.5v3.5"/><circle cx="8" cy="5.2" r="0.35" fill="#FFFFFF"/></svg>"##
