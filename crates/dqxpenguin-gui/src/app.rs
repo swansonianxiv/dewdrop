@@ -198,6 +198,7 @@ pub enum HelpTopic {
     EasyPlay,
     ClaritySafety,
     SimultaneousLaunch,
+    EnglishMenus,
     LanguagePackPlugins,
     SelfUpdate,
     Gamescope,
@@ -227,10 +228,23 @@ impl HelpTopic {
                 ],
             ),
             Self::SimultaneousLaunch => (
-                "How Auto-run (/r) works",
+                "How to auto-launch Dragon Quest X from DQXClarity",
                 &[
-                    "Auto-run starts DQXClarity with /r so it triggers its Run action right away instead of stopping on its settings screen.",
-                    "Enable SimultaneousLaunch inside DQXClarity's settings once so English play launches cleanly in one click.",
+                    "1. With Auto-run (/r) turned off, click Play in English to open DQXClarity's settings window.",
+                    "2. Open the Game tab → Install Configuration sub-tab and confirm DQX Folder Path points to C:\\Program Files (x86)\\SquareEnix\\DRAGON QUEST X (this unlocks the Launch sub-tab).",
+                    "3. Open the Game tab → Launch sub-tab and check \"Launch DQX Launcher with dqxclarity\".",
+                    "4. Click Run in DQXClarity once to save your settings. (Avoid \"Log into DQX directly with dqxclarity\" if you do not want your Square Enix password stored in plaintext in user_settings.ini.)",
+                    "5. Back in DQXPenguin, turn on Auto-run (/r). Clicking Play in English will pass /r to DQXClarity so it starts immediately and opens the official DQX launcher in one click.",
+                ],
+            ),
+            Self::EnglishMenus => (
+                "Setting up English menus, UI, and items",
+                &[
+                    "DQXClarity translates the game in two parts: live dialogue is translated on the fly using your service on the General tab, while static menus, UI, items, skills, and quests come from the English language pack (.clpk) unpacked into Game/mods and loaded by DragonHook (version.dll).",
+                    "1. Add DragonHook: in DQXClarity open Game → Install Configuration, confirm DQX Folder Path, and click Add DragonHook (if Remove DragonHook is active, it is already installed).",
+                    "2. Download the English pack: open the Language tab, find English under \"Available to download\", and click Download.",
+                    "3. Enable the pack: once English appears in the table below, check the checkbox to its left so DQXClarity unpacks it into Game/mods (downloading alone does not activate it). Keep \"Automatic updates\" checked to stay current.",
+                    "4. Click Refresh Status in DQXPenguin to confirm English menus are ready, then relaunch the game.",
                 ],
             ),
             Self::LanguagePackPlugins => (
@@ -1762,6 +1776,7 @@ mod tests {
             HelpTopic::EasyPlay,
             HelpTopic::ClaritySafety,
             HelpTopic::SimultaneousLaunch,
+            HelpTopic::EnglishMenus,
             HelpTopic::LanguagePackPlugins,
             HelpTopic::SelfUpdate,
             HelpTopic::Gamescope,
@@ -1776,6 +1791,16 @@ mod tests {
         let (title, lines) = HelpTopic::EasyPlay.content();
         let joined = lines.join(" ");
         assert!(title.contains("Easy Play") && joined.contains("link/register"));
+        let (_, auto_lines) = HelpTopic::SimultaneousLaunch.content();
+        let auto_joined = auto_lines.join(" ");
+        assert!(auto_joined.contains("Launch DQX Launcher with dqxclarity"));
+        assert!(auto_joined.contains("Auto-run (/r)"));
+        let (_, menu_lines) = HelpTopic::EnglishMenus.content();
+        let menu_joined = menu_lines.join(" ");
+        assert!(menu_joined.contains("Language"));
+        assert!(menu_joined.contains("Download"));
+        assert!(menu_joined.contains("checkbox"));
+        assert!(menu_joined.contains("Game/mods"));
         let _ = s.update(Message::ToggleHelp(HelpTopic::EasyPlay));
         assert_eq!(s.expanded_help, Some(HelpTopic::EasyPlay));
         let _ = s.update(Message::ToggleHelp(HelpTopic::ClaritySafety));

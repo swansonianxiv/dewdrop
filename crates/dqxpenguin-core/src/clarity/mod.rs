@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     CoreError, Result,
     config::TranslationProviderKind,
-    game::{DQX_WIN_GAME_DIR, detect_dqx_in_prefix},
+    game::{DQX_WIN_GAME_DIR, DetectedInstallation, detect_dqx_in_prefix},
     paths::isolated_clarity_dir,
     runtime::{CompatibilityBackend, LaunchRequest, ProtonVerb, SpawnSpec},
 };
@@ -189,6 +189,7 @@ pub struct ClarityStatus {
     pub executable: Option<PathBuf>,
     pub version_update: Option<String>,
     pub dragonhook: Option<DragonHookStatus>,
+    pub game_mods_populated: bool,
     pub language_packs: Vec<ClpkInspection>,
     pub warnings: Vec<String>,
 }
@@ -269,8 +270,8 @@ fn read_version(dir: &Path) -> Result<Option<String>> {
     Ok(Some(version.trim().to_owned()))
 }
 
-fn inspect_hook(prefix: &Path) -> Result<Option<DragonHookStatus>> {
-    let Some(game) = detect_dqx_in_prefix(prefix)? else {
+fn inspect_hook(game: Option<&DetectedInstallation>) -> Result<Option<DragonHookStatus>> {
+    let Some(game) = game else {
         return Ok(None);
     };
     let path = game.root_dir.join("Game/version.dll");
@@ -298,6 +299,17 @@ fn inspect_hook(prefix: &Path) -> Result<Option<DragonHookStatus>> {
     }))
 }
 
+fn inspect_game_mods_populated(game: Option<&DetectedInstallation>) -> Result<bool> {
+    let Some(game) = game else {
+        return Ok(false);
+    };
+    let mods_dir = game.root_dir.join("Game/mods");
+    if !directory_exists(&mods_dir)? {
+        return Ok(false);
+    }
+    Ok(fs::read_dir(&mods_dir)?.next().transpose()?.is_some())
+}
+
 pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
     directory_exists(prefix_dir)?;
     let install_dir = isolated_clarity_dir(prefix_dir);
@@ -305,7 +317,9 @@ pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
     let exe = install_dir.join("dqxclarity.exe");
     let executable = regular_exists(&exe)?.then_some(exe);
     let version_update = read_version(&install_dir)?;
-    let dragonhook = inspect_hook(prefix_dir)?;
+    let game = detect_dqx_in_prefix(prefix_dir)?;
+    let dragonhook = inspect_hook(game.as_ref())?;
+    let game_mods_populated = inspect_game_mods_populated(game.as_ref())?;
     let mut warnings = vec![];
     if dragonhook
         .as_ref()
@@ -340,6 +354,7 @@ pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
         executable,
         version_update,
         dragonhook,
+        game_mods_populated,
         language_packs,
         warnings,
     })
@@ -475,12 +490,18 @@ mod tests {
             fs::write(path, b"test").unwrap();
         }
         let status = inspect_clarity_status(prefix).unwrap();
+        assert!(!status.game_mods_populated);
         let hook = status.dragonhook.unwrap();
         assert!(hook.installed && !hook.matches_v690_reference);
         assert_eq!(
             hook.observed_sha256.unwrap(),
             hex::encode(Sha256::digest(b"test"))
         );
+        let mods_dir = root.join("Game/mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+        assert!(!inspect_clarity_status(prefix).unwrap().game_mods_populated);
+        fs::write(mods_dir.join("sample.dat"), b"mod").unwrap();
+        assert!(inspect_clarity_status(prefix).unwrap().game_mods_populated);
         fs::create_dir_all(&status.install_dir).unwrap();
         fs::write(status.install_dir.join("version.update"), [b'a'; 65]).unwrap();
         assert!(matches!(

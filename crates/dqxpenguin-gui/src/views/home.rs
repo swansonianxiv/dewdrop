@@ -229,10 +229,20 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         let mut clarity = column![
             row![
                 heading("English Translation (DQXClarity)", 16).width(Fill),
-                if s.ready(true) {
-                    badge("Ready", GREEN)
-                } else {
+                if !s.ready(true) {
                     badge("Install needed", AMBER)
+                } else if s.check.as_ref().is_some_and(|c| {
+                    !c.report.clarity.game_mods_populated
+                        || !c
+                            .report
+                            .clarity
+                            .dragonhook
+                            .as_ref()
+                            .is_some_and(|h| h.installed)
+                }) {
+                    badge("Menus not set up", AMBER)
+                } else {
+                    badge("Ready", GREEN)
                 },
             ]
             .spacing(12)
@@ -273,6 +283,49 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                         SUBTLE,
                     ),
                 };
+            let hook_ok = status.dragonhook.as_ref().is_some_and(|h| h.installed);
+            let menus_ok = hook_ok && status.game_mods_populated;
+            let (menus_icon, menus_tint, menus_detail, menus_badge, menus_accent) = if menus_ok
+                && !status.language_packs.is_empty()
+            {
+                let count = status.language_packs.len();
+                let word = if count == 1 {
+                    "language pack"
+                } else {
+                    "language packs"
+                };
+                (
+                    Icon::Check,
+                    GREEN,
+                    format!("{count} {word} active in Game/mods."),
+                    "Ready",
+                    GREEN,
+                )
+            } else if menus_ok {
+                (
+                    Icon::Check,
+                    GREEN,
+                    "Unpacked mod files detected in Game/mods.".to_string(),
+                    "Active",
+                    GREEN,
+                )
+            } else if !status.language_packs.is_empty() && !status.game_mods_populated {
+                (
+                        Icon::Alert,
+                        AMBER,
+                        "Language pack downloaded, but Game/mods is empty — check the box next to English in DQXClarity's Language tab.".to_string(),
+                        "Not enabled",
+                        AMBER,
+                    )
+            } else {
+                (
+                        Icon::Alert,
+                        AMBER,
+                        "No English pack active yet — menus and UI stay in Japanese until you download and check English in DQXClarity's Language tab.".to_string(),
+                        "Setup needed",
+                        AMBER,
+                    )
+            };
             clarity = clarity
                 .push(status_row(
                     if status.installed {
@@ -298,7 +351,24 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     hook_detail,
                     hook_badge,
                     hook_accent,
+                ))
+                .push(subtle_divider())
+                .push(status_row(
+                    menus_icon,
+                    menus_tint,
+                    "English menus & UI",
+                    menus_detail,
+                    menus_badge,
+                    menus_accent,
                 ));
+            if status.installed && !menus_ok {
+                clarity = clarity.push(notice_with_help(
+                    "Menus still in Japanese? Follow the 4-step Language tab setup so DQXClarity unpacks English into Game/mods.",
+                    AMBER,
+                    HelpTopic::EnglishMenus,
+                    s.expanded_help,
+                ));
+            }
             for pack in &status.language_packs {
                 clarity = clarity.push(pack_summary(pack, s.expanded_help));
             }
@@ -327,7 +397,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 idle.then_some(Message::Autorun),
             ))
             .push(notice_with_help(
-                "Enable SimultaneousLaunch in DQXClarity once for one-click English play.",
+                "Want one-click English play? Check \"Launch DQX Launcher with dqxclarity\" in DQXClarity (Game → Launch), then turn on Auto-run (/r) above.",
                 BLUE_LIGHT,
                 HelpTopic::SimultaneousLaunch,
                 s.expanded_help,

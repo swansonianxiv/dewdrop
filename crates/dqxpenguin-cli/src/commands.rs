@@ -105,6 +105,7 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
                         );
                     }
                 }
+                println!("Game/mods populated: {}", status.game_mods_populated);
                 for pack in &status.language_packs {
                     print_pack(pack);
                 }
