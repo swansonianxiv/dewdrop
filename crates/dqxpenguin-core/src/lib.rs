@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod banners;
 pub mod clarity;
 pub mod config;
 pub mod diagnostics;

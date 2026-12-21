@@ -11,6 +11,7 @@ use crate::views::{
 };
 use dqxpenguin_core::{
     CoreError, Result,
+    banners::{LoadedBanner, fetch_hiroba_banners, open_banner_url},
     clarity::{ClarityManager, ClpkInspection, inspect_clpk},
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind},
     diagnostics::{DiagnosticErrorCategory, DiagnosticExportFormat, export_report},
@@ -312,6 +313,11 @@ pub enum Message {
     ToggleGuide,
     ToggleHelp(HelpTopic),
     ProviderFilter(ProviderFilter),
+    BannersLoaded(Vec<LoadedBanner>),
+    BannerPrev,
+    BannerNext,
+    BannerOpen,
+    ToggleBanners,
     Autorun,
     Advanced,
     Backend(BackendKind),
@@ -361,6 +367,13 @@ pub struct Check {
 }
 
 #[derive(Debug, Clone)]
+pub struct BannerSlide {
+    pub title: String,
+    pub link_url: String,
+    pub handle: iced::widget::image::Handle,
+}
+
+#[derive(Debug, Clone)]
 pub struct Setup {
     config: AppConfig,
     pub paths: Arc<AppPaths>,
@@ -389,6 +402,9 @@ pub struct Setup {
     pub picked_matches: Vec<DiscoveredInstall>,
     pub expanded_help: Option<HelpTopic>,
     pub provider_filter: ProviderFilter,
+    pub banners: Vec<BannerSlide>,
+    pub banner_index: usize,
+    pub banners_loading: bool,
     pub scanning: bool,
     pub picking: bool,
     pub job: Option<Job>,
@@ -419,6 +435,10 @@ async fn worker<T: Send + 'static>(
         .map_err(safe_error)
 }
 
+async fn fetch_banners_quiet() -> Vec<LoadedBanner> {
+    fetch_hiroba_banners().await.unwrap_or_default()
+}
+
 pub enum App {
     Loading,
     Failed(String),
@@ -445,9 +465,15 @@ impl App {
             }
             Message::Loaded(result) => match result {
                 Ok(mut setup) => {
-                    let task = setup.scan();
+                    let scan = setup.scan();
+                    let banners = if setup.profile().show_banners {
+                        setup.banners_loading = true;
+                        Task::perform(fetch_banners_quiet(), Message::BannersLoaded)
+                    } else {
+                        Task::none()
+                    };
                     *self = Self::Ready(setup);
-                    task
+                    Task::batch([scan, banners])
                 }
                 Err(e) => {
                     *self = Self::Failed(e.message());
@@ -463,6 +489,19 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         views::view(self)
+    }
+
+    pub fn subscription(&self) -> iced::Subscription<Message> {
+        match self {
+            Self::Ready(setup)
+                if setup.screen == Screen::Home
+                    && setup.profile().show_banners
+                    && setup.banners.len() > 1 =>
+            {
+                iced::time::every(std::time::Duration::from_secs(8)).map(|_| Message::BannerNext)
+            }
+            _ => iced::Subscription::none(),
+        }
     }
 }
 
@@ -519,6 +558,9 @@ impl Setup {
             picked_matches: Vec::new(),
             expanded_help: None,
             provider_filter: ProviderFilter::Recommended,
+            banners: Vec::new(),
+            banner_index: 0,
+            banners_loading: false,
             scanning: false,
             picking: false,
             job: None,
@@ -765,6 +807,34 @@ impl Setup {
                 self.expanded_help = (self.expanded_help != Some(topic)).then_some(topic);
             }
             M::ProviderFilter(filter) => self.provider_filter = filter,
+            M::BannersLoaded(items) => {
+                self.banners_loading = false;
+                self.banners = items
+                    .into_iter()
+                    .map(|b| BannerSlide {
+                        title: b.title,
+                        link_url: b.link_url,
+                        handle: iced::widget::image::Handle::from_bytes(b.image_bytes),
+                    })
+                    .collect();
+                self.banner_index = 0;
+            }
+            M::BannerNext if !self.banners.is_empty() => {
+                self.banner_index = (self.banner_index + 1) % self.banners.len();
+            }
+            M::BannerPrev if !self.banners.is_empty() => {
+                self.banner_index =
+                    (self.banner_index + self.banners.len() - 1) % self.banners.len();
+            }
+            M::BannerOpen => {
+                if let Some(slide) = self.banners.get(self.banner_index) {
+                    let url = slide.link_url.clone();
+                    return Task::future(async move {
+                        let _ = tokio::task::spawn_blocking(move || open_banner_url(&url)).await;
+                    })
+                    .discard();
+                }
+            }
             M::Dismiss => {
                 self.error = None;
                 self.notice = None;
@@ -916,6 +986,14 @@ impl Setup {
                 profile.clarity_enabled = enabled;
                 if !enabled {
                     profile.clarity_autorun = false;
+                }
+            }
+            M::ToggleBanners => {
+                let enabled = !self.profile().show_banners;
+                self.edit().show_banners = enabled;
+                if enabled && self.banners.is_empty() && !self.banners_loading {
+                    self.banners_loading = true;
+                    return Task::perform(fetch_banners_quiet(), Message::BannersLoaded);
                 }
             }
             M::Provider(kind)
@@ -1830,6 +1908,148 @@ mod tests {
         s.run(Job::Save).unwrap();
         let reloaded = Setup::load(&paths).unwrap();
         assert!(reloaded.profile().clarity_autorun);
+    }
+
+    #[test]
+    fn banner_carousel_wraps_and_toggle_persists_without_dirtying_navigation() {
+        let (_tmp, paths, mut s) = fixture();
+        s.saved = true;
+        let _ = s.update(Message::BannersLoaded(vec![
+            LoadedBanner {
+                title: "First".into(),
+                link_url: "https://hiroba.dqx.jp/sc/topics/1".into(),
+                image_bytes: vec![0xFF, 0xD8, 0xFF],
+            },
+            LoadedBanner {
+                title: "Second".into(),
+                link_url: "https://hiroba.dqx.jp/sc/topics/2".into(),
+                image_bytes: vec![0xFF, 0xD8, 0xFF],
+            },
+        ]));
+        assert_eq!(s.banners.len(), 2);
+        assert_eq!(s.banner_index, 0);
+        assert!(s.saved);
+        let _ = s.update(Message::BannerPrev);
+        assert_eq!(s.banner_index, 1);
+        let _ = s.update(Message::BannerNext);
+        assert_eq!(s.banner_index, 0);
+        assert!(s.saved);
+        let _ = s.update(Message::ToggleBanners);
+        assert!(!s.profile().show_banners && !s.saved);
+        s.run(Job::Save).unwrap();
+        assert!(!Setup::load(&paths).unwrap().profile().show_banners);
+    }
+
+    #[cfg(all(feature = "tiny-skia", feature = "image"))]
+    #[test]
+    #[ignore]
+    fn render_live_banner_snapshot() {
+        use iced::{
+            Font, Rectangle, Size,
+            advanced::{layout::Limits, renderer as iced_renderer, widget::Tree},
+            mouse,
+        };
+        use std::io::Write;
+
+        let Some(out_dir) = std::env::var_os("DQXPENGUIN_LIVE_BANNER_DIR") else {
+            return;
+        };
+        let out_dir = PathBuf::from(out_dir);
+        fs::create_dir_all(&out_dir).unwrap();
+        let loaded = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(fetch_hiroba_banners())
+            .unwrap();
+        assert!(!loaded.is_empty(), "expected at least one Hiroba banner");
+
+        let (_tmp, _, mut s) = fixture();
+        game_files(&s.profile().prefix_dir);
+        s.saved = true;
+        s.screen = Screen::Home;
+        s.config
+            .profiles
+            .get_mut("default")
+            .unwrap()
+            .clarity_enabled = true;
+        let mut mc = fake_check(&s);
+        {
+            let r = &mut Arc::get_mut(&mut mc).unwrap().report;
+            r.ready_for_japanese_play = true;
+            r.ready_for_english_play = true;
+            r.clarity.installed = true;
+            r.clarity.version_update = Some("6.9.0".into());
+            r.clarity.game_mods_populated = true;
+            r.dependencies.gamescope = Some(PathBuf::from("/usr/bin/gamescope"));
+        }
+        s.check = Some(mc);
+        let _ = s.update(Message::BannersLoaded(loaded));
+
+        let size = Size::new(1280., 800.);
+        let bounds = Rectangle::with_size(size);
+        let viewport =
+            iced_tiny_skia::graphics::Viewport::with_physical_size(Size::new(1280, 800), 1.0);
+        let theme = crate::theme::dusk();
+        let style = iced_renderer::Style {
+            text_color: crate::theme::IVORY,
+        };
+        #[cfg(feature = "wgpu")]
+        let mut renderer =
+            iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, 14.into()));
+        #[cfg(not(feature = "wgpu"))]
+        let mut renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 14.into());
+        let app = App::Ready(Box::new(s));
+        let mut view = app.view();
+        let mut tree = Tree::new(view.as_widget());
+        let layout =
+            view.as_widget_mut()
+                .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, size));
+        let mut messages = Vec::new();
+        let mut shell = iced::advanced::Shell::new(&mut messages);
+        view.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            )),
+            iced::advanced::Layout::new(&layout),
+            mouse::Cursor::Unavailable,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut shell,
+            &bounds,
+        );
+        view.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &theme,
+            &style,
+            iced::advanced::Layout::new(&layout),
+            mouse::Cursor::Unavailable,
+            &bounds,
+        );
+        #[cfg(feature = "wgpu")]
+        let rgba = match &mut renderer {
+            iced::Renderer::Secondary(tiny) => iced_tiny_skia::window::compositor::screenshot(
+                tiny,
+                &viewport,
+                crate::theme::CANVAS,
+            ),
+            _ => panic!("expected tiny-skia renderer"),
+        };
+        #[cfg(not(feature = "wgpu"))]
+        let rgba = iced_tiny_skia::window::compositor::screenshot(
+            &mut renderer,
+            &viewport,
+            crate::theme::CANVAS,
+        );
+        let mut file = fs::File::create(out_dir.join("home_live_banners.ppm")).unwrap();
+        writeln!(file, "P6\n1280 800\n255").unwrap();
+        let mut rgb = Vec::with_capacity(1280 * 800 * 3);
+        for px in rgba.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&px[..3]);
+        }
+        file.write_all(&rgb).unwrap();
     }
 
     #[test]

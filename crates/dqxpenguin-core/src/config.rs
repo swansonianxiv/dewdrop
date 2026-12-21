@@ -22,6 +22,10 @@ pub struct AppConfig {
     pub profiles: BTreeMap<String, ProfileConfig>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileConfig {
@@ -38,6 +42,8 @@ pub struct ProfileConfig {
     pub clarity_enabled: bool,
     #[serde(default)]
     pub clarity_autorun: bool,
+    #[serde(default = "default_true")]
+    pub show_banners: bool,
     pub translation_provider: TranslationProviderKind,
 }
 
@@ -83,6 +89,7 @@ impl AppConfig {
             disable_xalia: false,
             clarity_enabled: false,
             clarity_autorun: false,
+            show_banners: true,
             translation_provider: TranslationProviderKind::None,
         };
         Ok(Self {
@@ -325,7 +332,9 @@ mod tests {
         let legacy = toml::to_string_pretty(&config)
             .unwrap()
             .lines()
-            .filter(|line| !line.starts_with("clarity_autorun"))
+            .filter(|line| {
+                !line.starts_with("clarity_autorun") && !line.starts_with("show_banners")
+            })
             .collect::<Vec<_>>()
             .join("\n");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -335,12 +344,16 @@ mod tests {
             LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
         };
         assert!(!loaded.profiles["default"].clarity_autorun);
-        config.profiles.get_mut("default").unwrap().clarity_autorun = true;
+        assert!(loaded.profiles["default"].show_banners);
+        let default = config.profiles.get_mut("default").unwrap();
+        default.clarity_autorun = true;
+        default.show_banners = false;
         config.save_atomic(&path).unwrap();
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
             LoadOutcome::Loaded(c) => c,
             LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
         };
         assert!(reloaded.profiles["default"].clarity_autorun);
+        assert!(!reloaded.profiles["default"].show_banners);
     }
 }

@@ -186,6 +186,12 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             p.use_gamescope,
             idle.then_some(Message::Gamescope)
         ),
+        switch(
+            "Hiroba event banners",
+            "Show rotating official Dragon Quest X banners from hiroba.dqx.jp on Home.",
+            p.show_banners,
+            idle.then_some(Message::ToggleBanners)
+        ),
         notice_with_help(
             "Gamescope keeps window scaling predictable on Steam Deck. Desktop users can turn it off for native resolution.",
             BLUE_LIGHT,

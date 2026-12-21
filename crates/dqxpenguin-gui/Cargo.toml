@@ -6,11 +6,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["wgpu", "tiny-skia", "tokio", "svg", "advanced-shaping", "x11", "wayland"]
+default = ["wgpu", "tiny-skia", "tokio", "svg", "image", "advanced-shaping", "x11", "wayland"]
 wgpu = ["iced/wgpu"]
 tiny-skia = ["iced/tiny-skia"]
 tokio = ["iced/tokio"]
 svg = ["iced/svg"]
+image = ["iced/image"]
 advanced-shaping = ["iced/advanced-shaping"]
 x11 = ["iced/x11"]
 wayland = ["iced/wayland"]

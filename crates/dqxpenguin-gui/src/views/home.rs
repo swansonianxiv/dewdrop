@@ -12,9 +12,67 @@ use dqxpenguin_core::{
     session::LaunchMode,
 };
 use iced::{
-    Center, Element, Fill,
-    widget::{column, row, text},
+    Border, Center, ContentFit, Element, Fill,
+    widget::{button, column, container, image, row, text},
 };
+
+fn banner_card(s: &Setup) -> Option<Element<'_, Message>> {
+    if !s.profile().show_banners || s.banners.is_empty() {
+        return None;
+    }
+    let idx = s.banner_index % s.banners.len();
+    let slide = &s.banners[idx];
+    let can_cycle = s.banners.len() > 1;
+    let banner_btn = button(
+        container(
+            image(slide.handle.clone())
+                .width(Fill)
+                .height(160)
+                .content_fit(ContentFit::Contain),
+        )
+        .width(Fill)
+        .align_x(Center),
+    )
+    .padding(4)
+    .width(Fill)
+    .on_press(Message::BannerOpen)
+    .style(|_, status| {
+        use button::Status::*;
+        let line = match status {
+            Hovered | Pressed => HOVER_LINE,
+            Active | Disabled => LINE,
+        };
+        button::Style {
+            background: Some(INSET.into()),
+            border: Border {
+                color: line,
+                width: 1.,
+                radius: 8.into(),
+            },
+            ..Default::default()
+        }
+    });
+    let caption = if slide.title.is_empty() {
+        "Official Dragon Quest X announcement"
+    } else {
+        slide.title.as_str()
+    };
+    let controls = row![
+        chip("‹", false, can_cycle.then_some(Message::BannerPrev)),
+        chip("›", false, can_cycle.then_some(Message::BannerNext)),
+        label(format!("{} / {}", idx + 1, s.banners.len()), 12).color(SUBTLE),
+        text(caption)
+            .size(13)
+            .color(MUTED)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .width(Fill),
+        chip("Open", false, Some(Message::BannerOpen)),
+        chip("Hide", false, (!s.busy()).then_some(Message::ToggleBanners)),
+    ]
+    .spacing(8)
+    .align_y(Center);
+    Some(card(column![banner_btn, controls].spacing(12)).into())
+}
 
 fn pack_summary<'a>(pack: &'a ClpkInspection, expanded: Option<HelpTopic>) -> Element<'a, Message> {
     let digest = match pack.digest_status {
@@ -478,7 +536,11 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         .align_y(Center),
     );
 
-    let mut body = column![card(hero), clarity_card, guide_card].spacing(16);
+    let mut body = column![].spacing(16);
+    if let Some(banner) = banner_card(s) {
+        body = body.push(banner);
+    }
+    body = body.push(card(hero)).push(clarity_card).push(guide_card);
     if s.show_guide {
         body = body.push(wizard::guide(s.guide));
     }
