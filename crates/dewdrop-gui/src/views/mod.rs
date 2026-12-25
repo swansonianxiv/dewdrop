@@ -153,15 +153,6 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
         ));
     }
     rail = rail.push(space().height(Fill));
-    if setup.profile().show_mascot {
-        rail = rail.push(
-            iced::widget::svg(iced::widget::svg::Handle::from_memory(
-                crate::theme::APP_ICON_SVG,
-            ))
-            .width(Fill)
-            .height(96),
-        );
-    }
     let rail = rail
         .push(t.subtle_divider())
         .push(space().height(8))

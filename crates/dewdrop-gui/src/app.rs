@@ -346,7 +346,6 @@ pub enum Message {
     HeadingStyle(UiHeadingStyle),
     TogglePixelFont,
     ToggleHeadingsOnly,
-    ToggleMascot,
     Autorun,
     Advanced,
     Backend(BackendKind),
@@ -1127,7 +1126,6 @@ impl Setup {
                     }
                 }
             }
-            M::ToggleMascot => self.edit().show_mascot = !self.profile().show_mascot,
             M::ToggleBanners => {
                 let enabled = !self.profile().show_banners;
                 self.edit().show_banners = enabled;
@@ -2006,13 +2004,11 @@ mod tests {
             assert_eq!(t.frame, UiWindowFrame::Minimal);
             assert!(!t.full_pixel_font);
             assert_eq!(t.headings, UiHeadingStyle::RetroMono);
-            assert!(!s.profile().show_mascot);
         };
         for change in [
             Message::Theme(UiTheme::MateriaBlue),
             Message::WindowFrame(UiWindowFrame::Minimal),
             Message::HeadingStyle(UiHeadingStyle::RetroMono),
-            Message::ToggleMascot,
         ] {
             s.saved = true;
             let _ = s.update(change);
@@ -2189,7 +2185,6 @@ mod tests {
         profile.ui_theme = UiTheme::MateriaBlue;
         profile.ui_frame = UiWindowFrame::Minimal;
         profile.ui_headings = UiHeadingStyle::RetroMono;
-        profile.show_mascot = false;
         minimal.saved = true;
         states.push(minimal.clone());
         minimal.screen = Screen::Settings;

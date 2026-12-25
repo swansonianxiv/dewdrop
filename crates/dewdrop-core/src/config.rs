@@ -26,6 +26,12 @@ fn default_true() -> bool {
     true
 }
 
+fn ignore_legacy_bool<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<(), D::Error> {
+    let _ = bool::deserialize(d)?;
+    Ok(())
+}
+
+#[allow(clippy::manual_non_exhaustive)] // Accepts legacy `show_mascot` under deny_unknown_fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileConfig {
@@ -52,8 +58,13 @@ pub struct ProfileConfig {
     pub ui_headings: UiHeadingStyle,
     #[serde(default = "default_true")]
     pub ui_pixel_font: bool,
-    #[serde(default = "default_true")]
-    pub show_mascot: bool,
+    #[serde(
+        default,
+        rename = "show_mascot",
+        skip_serializing,
+        deserialize_with = "ignore_legacy_bool"
+    )]
+    _legacy_show_mascot: (),
     pub translation_provider: TranslationProviderKind,
 }
 
@@ -130,7 +141,7 @@ impl AppConfig {
             ui_frame: UiWindowFrame::default(),
             ui_headings: UiHeadingStyle::default(),
             ui_pixel_font: true,
-            show_mascot: true,
+            _legacy_show_mascot: (),
             translation_provider: TranslationProviderKind::None,
         };
         Ok(Self {
@@ -370,7 +381,7 @@ mod tests {
         let paths = AppPaths::from_roots(root, root, root, root).unwrap();
         let path = paths.config_file();
         let mut config = AppConfig::new(&paths).unwrap();
-        let legacy = toml::to_string_pretty(&config)
+        let mut legacy = toml::to_string_pretty(&config)
             .unwrap()
             .lines()
             .filter(|line| {
@@ -384,6 +395,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        legacy.push_str("\nshow_mascot = false\n");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, legacy).unwrap();
         let loaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
@@ -397,7 +409,6 @@ mod tests {
         assert_eq!(lp.ui_frame, UiWindowFrame::ClassicBevel);
         assert_eq!(lp.ui_headings, UiHeadingStyle::ModernSans);
         assert!(lp.ui_pixel_font);
-        assert!(lp.show_mascot);
         let default = config.profiles.get_mut("default").unwrap();
         default.clarity_autorun = true;
         default.show_banners = false;
@@ -405,8 +416,8 @@ mod tests {
         default.ui_frame = UiWindowFrame::Minimal;
         default.ui_headings = UiHeadingStyle::RetroMono;
         default.ui_pixel_font = false;
-        default.show_mascot = false;
         config.save_atomic(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("show_mascot"));
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
             LoadOutcome::Loaded(c) => c,
             LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
@@ -418,7 +429,6 @@ mod tests {
         assert_eq!(rp.ui_frame, UiWindowFrame::Minimal);
         assert_eq!(rp.ui_headings, UiHeadingStyle::RetroMono);
         assert!(!rp.ui_pixel_font);
-        assert!(!rp.show_mascot);
         config.profiles.get_mut("default").unwrap().ui_headings = UiHeadingStyle::DotGothic;
         config.save_atomic(&path).unwrap();
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {

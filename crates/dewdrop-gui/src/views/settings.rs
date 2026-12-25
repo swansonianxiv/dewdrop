@@ -346,12 +346,6 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
                 p.show_banners,
                 idle.then_some(Message::ToggleBanners)
             ),
-            t.switch(
-                "Sidebar companion",
-                "Show the 16-bit Dewdrop companion in the sidebar",
-                p.show_mascot,
-                idle.then_some(Message::ToggleMascot),
-            ),
         ]
         .spacing(12),
     )
