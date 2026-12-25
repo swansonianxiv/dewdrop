@@ -79,24 +79,29 @@ pub(crate) fn format_gpu_label(raw: &str) -> (String, String) {
 }
 
 pub fn view(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let p = s.profile();
     let idle = !s.busy();
     let mut general = column![
-        heading("Selected game folder", 16),
-        panel(
-            mono(p.prefix_dir.display().to_string(), 13)
-                .color(MUTED)
-                .wrapping(text::Wrapping::WordOrGlyph),
-            INSET,
-            LINE,
-        )
-        .padding(12)
-        .width(Fill),
-        action(
-            "Change Folder…",
-            idle.then_some(Message::Browse(Picker::Folder)),
-            false
-        ),
+        t.heading("Selected game folder", 16),
+        row![
+            t.panel(
+                t.mono(p.prefix_dir.display().to_string(), 13)
+                    .color(t.muted)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                t.inset,
+                t.line,
+            )
+            .padding(12)
+            .width(Fill),
+            t.action(
+                "Change Folder…",
+                idle.then_some(Message::Browse(Picker::Folder)),
+                false
+            ),
+        ]
+        .spacing(12)
+        .align_y(Center)
     ]
     .spacing(12);
     if let Some(check) = &s.check {
@@ -108,18 +113,18 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         if !others.is_empty() {
             let mut chips = row![].spacing(8);
             for item in others {
-                chips = chips.push(chip(
+                chips = chips.push(t.chip(
                     format!("Use {}", item.prefix_dir.display()),
                     false,
                     idle.then_some(Message::SelectDiscovered(item.prefix_dir.clone())),
                 ));
             }
             general = general
-                .push(heading("Games found in other folders", 14))
+                .push(t.heading("Games found in other folders", 14))
                 .push(chips.wrap());
         }
     }
-    general = general.push(subtle_divider()).push(switch(
+    general = general.push(t.subtle_divider()).push(t.switch(
         "English translation",
         "Use optional third-party DQXClarity translation",
         p.clarity_enabled,
@@ -128,7 +133,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     if p.clarity_enabled {
         let mut choices = row![].spacing(8);
         for provider in all_translation_providers() {
-            choices = choices.push(chip(
+            choices = choices.push(t.chip(
                 provider.display_name,
                 provider.kind == p.translation_provider,
                 idle.then_some(Message::Provider(provider.kind)),
@@ -136,31 +141,31 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         }
         let selected_info = provider_info(p.translation_provider);
         general = general
-            .push(notice_with_help(
+            .push(notice_with_help(t,
                 "DQXClarity stores DirectLogin passwords and API keys in plaintext. Sign in through the official launcher when possible.",
-                AMBER,
+                t.amber,
                 HelpTopic::ClaritySafety,
                 s.expanded_help,
             ))
-            .push(heading("Translation provider", 16))
-            .push(text(wizard::PROVIDER_HINT).size(13).color(MUTED))
+            .push(t.heading("Translation provider", 16))
+            .push(text(wizard::PROVIDER_HINT).size(13).color(t.muted))
             .push(choices.wrap())
             .push(
-                panel(
+                t.panel(
                     text(format!(
                         "{}: {}",
                         selected_info.display_name,
                         wizard::provider_notes(selected_info)
                     ))
                     .size(13)
-                    .color(MUTED),
-                    INSET,
-                    LINE,
+                    .color(t.muted),
+                    t.inset,
+                    t.line,
                 )
                 .padding(12)
                 .width(Fill),
             )
-            .push(switch(
+            .push(t.switch(
                 "Skip DQXClarity settings on launch",
                 "When you choose Play in English, DQXClarity skips its settings screen. You can still open DQXClarity settings from Home.",
                 p.clarity_autorun,
@@ -170,8 +175,8 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
 
     let deps = s.check.as_ref().map(|c| &c.report.dependencies);
     let mut graphics = column![
-        heading("Graphics & display", 16),
-        switch(
+        t.heading("Graphics & display", 16),
+        t.switch(
             "Gamescope (1280 × 800)",
             match deps {
                 Some(d) if d.gamescope.is_some() => "Available",
@@ -181,15 +186,9 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             p.use_gamescope,
             idle.then_some(Message::Gamescope)
         ),
-        switch(
-            "Hiroba event banners",
-            "Show rotating official Dragon Quest X banners from hiroba.dqx.jp on Home",
-            p.show_banners,
-            idle.then_some(Message::ToggleBanners)
-        ),
-        notice_with_help(
+        notice_with_help(t,
             "Gamescope keeps window scaling predictable on Steam Deck. Desktop users can turn it off for native resolution.",
-            GOLD,
+            t.gold,
             HelpTopic::Gamescope,
             s.expanded_help,
         ),
@@ -212,7 +211,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             } else {
                 format!("{friendly} · {pci}")
             };
-            gpu_chips = gpu_chips.push(chip(
+            gpu_chips = gpu_chips.push(t.chip(
                 chip_label,
                 p.dri_prime.as_ref() == Some(&prime),
                 idle.then_some(Message::Prime(prime)),
@@ -222,9 +221,9 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             graphics = graphics.push(gpu_chips.wrap());
         }
         if deps.multi_gpu_detected || p.dri_prime.is_some() || p.dxvk_device_filter.is_some() {
-            graphics = graphics.push(notice_with_help(
+            graphics = graphics.push(notice_with_help(t,
                 "Choose a graphics card above or leave both fields blank to use the system default.",
-                GOLD,
+                t.gold,
                 HelpTopic::GpuSelection,
                 s.expanded_help,
             ));
@@ -246,13 +245,13 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     ] {
         graphics = graphics.push(
             row![
-                label(field_label, 14).width(160),
-                field(
+                t.label(field_label, 14).width(160),
+                t.field(
                     hint,
                     value.as_deref().unwrap_or_default(),
                     idle.then_some(change)
                 ),
-                chip(
+                t.chip(
                     "Clear",
                     false,
                     (idle && value.is_some()).then(|| change(String::new()))
@@ -264,9 +263,10 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     }
 
     let mut body = column![
-        card(general),
-        card(graphics),
-        action(
+        t.card(general),
+        appearance(s),
+        t.card(graphics),
+        t.action(
             if s.advanced {
                 "Hide Advanced"
             } else {
@@ -283,49 +283,117 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     body.into()
 }
 
+fn appearance(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
+    let p = s.profile();
+    let idle = !s.busy();
+    let mut themes = row![].spacing(8).width(Fill);
+    for preset in ALL_THEMES {
+        themes = themes.push(t.chip(
+            theme_label(preset),
+            p.ui_theme == preset,
+            idle.then_some(Message::Theme(preset)),
+        ));
+    }
+    let mut frames = row![].spacing(8);
+    for frame in ALL_FRAMES {
+        frames = frames.push(t.chip(
+            frame_label(frame),
+            p.ui_frame == frame,
+            idle.then_some(Message::WindowFrame(frame)),
+        ));
+    }
+    let mut headings = row![].spacing(8);
+    for style in ALL_HEADINGS {
+        headings = headings.push(t.chip(
+            heading_label(style),
+            p.ui_headings == style,
+            idle.then_some(Message::HeadingStyle(style)),
+        ));
+    }
+    let title = |name| t.label(name, 14).width(120);
+    t.card(
+        column![
+            t.heading("Appearance & theme", 16),
+            column![
+                row![title("Theme"), themes.wrap()]
+                    .spacing(12)
+                    .align_y(Center),
+                row![
+                    iced::widget::space().width(120),
+                    text(theme_summary(p.ui_theme)).size(13).color(t.muted)
+                ]
+                .spacing(12)
+            ]
+            .spacing(8),
+            row![title("Window frame"), frames]
+                .spacing(12)
+                .align_y(Center),
+            row![title("Heading style"), headings]
+                .spacing(12)
+                .align_y(Center),
+            t.switch(
+                "Hiroba event banners",
+                "Show rotating official Dragon Quest X banners from hiroba.dqx.jp on Home",
+                p.show_banners,
+                idle.then_some(Message::ToggleBanners)
+            ),
+            t.switch(
+                "Sidebar companion",
+                "Show the 16-bit Cureslime in the sidebar",
+                p.show_mascot,
+                idle.then_some(Message::ToggleMascot),
+            ),
+        ]
+        .spacing(12),
+    )
+    .into()
+}
+
 fn advanced(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let p = s.profile();
     let idle = !s.busy();
     let backend = |name, kind| {
-        chip(
+        t.chip(
             name,
             p.backend == kind,
             idle.then_some(Message::Backend(kind)),
         )
     };
     let mut engine = column![
-        heading("Compatibility engine", 16),
+        t.heading("Compatibility engine", 16),
         row![
             backend("UMU + Proton (Recommended)", BackendKind::UmuProton),
             backend("System Wine", BackendKind::SystemWine)
         ]
         .spacing(8)
         .wrap(),
-        subtle_divider(),
-        heading("Compatibility engine versions", 16),
-        notice_with_help(
+        t.subtle_divider(),
+        t.heading("Compatibility engine versions", 16),
+        notice_with_help(t,
             "Create a metadata snapshot before switching versions — newer engines can alter compatibility files.",
-            AMBER,
+            t.amber,
             HelpTopic::MetadataSnapshots,
             s.expanded_help,
         ),
     ]
     .spacing(12);
     if p.proton_path.is_some() {
-        engine = engine.push(action(
+        engine = engine.push(t.action(
             "Remove profile override and use managed Proton",
             idle.then_some(Message::ManagedProton),
             false,
         ));
     }
     let mut maintenance = column![
-        heading("Game folder maintenance", 16),
+        t.heading("Game folder maintenance", 16),
         text("Cache cleanup removes only Temp/.net and dxvk in this dedicated folder.")
             .size(13)
-            .color(MUTED),
+            .color(t.muted),
         row![
-            action("Create Metadata Snapshot", s.start(Job::Snapshot), false),
-            action("Clear Runtime Caches", s.start(Job::ClearCaches), false)
+            t.action("Create Metadata Snapshot", s.start(Job::Snapshot), false),
+            t.action("Clear Runtime Caches", s.start(Job::ClearCaches), false)
         ]
         .spacing(8)
         .wrap()
@@ -335,7 +403,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
         match &check.runtime {
             Ok(state) => {
                 engine = engine.push(
-                    mono(
+                    t.mono(
                         format!(
                             "Active Proton · {}   |   Active UMU · {}",
                             state.active_proton_id.as_deref().unwrap_or("Automatic"),
@@ -343,7 +411,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                         ),
                         12,
                     )
-                    .color(MUTED),
+                    .color(t.muted),
                 );
                 for (i, release) in RuntimeCatalog::builtin().releases.into_iter().enumerate() {
                     let active = [
@@ -353,11 +421,11 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                     .contains(&Some(&release.id));
                     let installed = state.installed.contains_key(&release.id);
                     let (status_label, status_color) = if active {
-                        ("Active", GREEN)
+                        ("Active", t.green)
                     } else if installed {
-                        ("Installed", SUBTLE)
+                        ("Installed", t.subtle)
                     } else {
-                        ("Available", SUBTLE)
+                        ("Available", t.subtle)
                     };
                     let btn_label = if active {
                         "Active"
@@ -367,11 +435,11 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                         "Install & activate"
                     };
                     engine = engine.push(
-                        panel(
+                        t.panel(
                             row![
-                                label(release.id, 13).width(Fill),
-                                badge(status_label, status_color),
-                                chip(
+                                t.label(release.id, 13).width(Fill),
+                                t.badge(status_label, status_color),
+                                t.chip(
                                     btn_label,
                                     active,
                                     if active {
@@ -383,34 +451,34 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                             ]
                             .align_y(Center)
                             .spacing(8),
-                            INSET,
-                            LINE,
+                            t.inset,
+                            t.line,
                         )
                         .padding([8, 12])
                         .width(Fill),
                     );
                 }
                 if state.previous_proton_id.is_some() {
-                    engine = engine.push(action(
+                    engine = engine.push(t.action(
                         "Restore Previous Proton",
                         s.start(Job::Rollback),
                         false,
                     ));
                 }
             }
-            Err(e) => engine = engine.push(text(e.message()).size(13).color(AMBER)),
+            Err(e) => engine = engine.push(text(e.message()).size(13).color(t.amber)),
         }
         for build in &check.report.umu_caps.proton_builds {
             engine = engine.push(
                 text(format!("Discovered · {}", build.name))
                     .size(13)
-                    .color(MUTED),
+                    .color(t.muted),
             );
         }
         match &check.snapshots {
-            Err(e) => maintenance = maintenance.push(text(e.message()).size(13).color(AMBER)),
+            Err(e) => maintenance = maintenance.push(text(e.message()).size(13).color(t.amber)),
             Ok(list) if list.is_empty() => {
-                maintenance = maintenance.push(text("No snapshots yet.").size(13).color(MUTED))
+                maintenance = maintenance.push(text("No snapshots yet.").size(13).color(t.muted))
             }
             Ok(list) => {
                 for (i, meta) in list.iter().enumerate() {
@@ -429,13 +497,13 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                         maintenance = maintenance.push(
                             text("Replace registry and metadata in the selected game folder with this snapshot?")
                                 .size(13)
-                                .color(AMBER),
+                                .color(t.amber),
                         );
                         item = item
-                            .push(danger("Confirm Restore", s.start(Job::Restore(i))))
-                            .push(chip("Cancel", false, Some(Message::ArmRestore(None))));
+                            .push(t.danger("Confirm Restore", s.start(Job::Restore(i))))
+                            .push(t.chip("Cancel", false, Some(Message::ArmRestore(None))));
                     } else {
-                        item = item.push(chip(
+                        item = item.push(t.chip(
                             "Restore…",
                             false,
                             (idle && check.prefix_exists).then_some(Message::ArmRestore(Some(i))),
@@ -447,23 +515,23 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
         }
     }
     column![
-        card(engine),
-        card(
+        t.card(engine),
+        t.card(
             column![
-                heading("Proton troubleshooting", 16),
-                notice_with_help(
+                t.heading("Proton troubleshooting", 16),
+                notice_with_help(t,
                     "Leave these off during normal play unless diagnosing a controller, launch, or graphics issue.",
-                    GOLD,
+                    t.gold,
                     HelpTopic::ProtonTroubleshooting,
                     s.expanded_help,
                 ),
-                switch(
+                t.switch(
                     "Disable Xalia",
                     "PROTON_USE_XALIA=0 can help with controller startup problems",
                     p.disable_xalia,
                     idle.then_some(Message::Xalia)
                 ),
-                switch(
+                t.switch(
                     "Enable Proton logs",
                     format!(
                         "PROTON_LOG=1 writes to {}. Keep logs private.",
@@ -472,7 +540,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                     p.enable_proton_log,
                     idle.then_some(Message::ProtonLog)
                 ),
-                switch(
+                t.switch(
                     "Use WineD3D",
                     "PROTON_USE_WINED3D=1 uses OpenGL for troubleshooting until DQXPenguin closes",
                     s.use_wined3d,
@@ -481,7 +549,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
             ]
             .spacing(12)
         ),
-        card(maintenance)
+        t.card(maintenance)
     ]
     .spacing(16)
     .into()

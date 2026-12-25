@@ -13,7 +13,7 @@ fn main() -> iced::Result {
     let _ = dqxpenguin_core::logging::init_logging(false);
     iced::application(app::App::boot, app::App::update, app::App::view)
         .title("DQXPenguin — Dragon Quest X Online")
-        .theme(|_: &app::App| theme::classic())
+        .theme(app::App::theme)
         .subscription(app::App::subscription)
         .window(window::Settings {
             size: INITIAL_SIZE,

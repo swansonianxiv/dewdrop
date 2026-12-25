@@ -44,7 +44,40 @@ pub struct ProfileConfig {
     pub clarity_autorun: bool,
     #[serde(default = "default_true")]
     pub show_banners: bool,
+    #[serde(default)]
+    pub ui_theme: UiTheme,
+    #[serde(default)]
+    pub ui_frame: UiWindowFrame,
+    #[serde(default)]
+    pub ui_headings: UiHeadingStyle,
+    #[serde(default = "default_true")]
+    pub show_mascot: bool,
     pub translation_provider: TranslationProviderKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiTheme {
+    #[default]
+    TwilightIndigo,
+    MateriaBlue,
+    MakoEmerald,
+    RoyalCrimson,
+    TavernUmber,
+    ClassicRetro,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiWindowFrame {
+    #[default]
+    ClassicBevel,
+    Minimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiHeadingStyle {
+    #[default]
+    ModernSans,
+    RetroMono,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +123,10 @@ impl AppConfig {
             clarity_enabled: false,
             clarity_autorun: false,
             show_banners: true,
+            ui_theme: UiTheme::default(),
+            ui_frame: UiWindowFrame::default(),
+            ui_headings: UiHeadingStyle::default(),
+            show_mascot: true,
             translation_provider: TranslationProviderKind::None,
         };
         Ok(Self {
@@ -333,7 +370,12 @@ mod tests {
             .unwrap()
             .lines()
             .filter(|line| {
-                !line.starts_with("clarity_autorun") && !line.starts_with("show_banners")
+                !line.starts_with("clarity_autorun")
+                    && !line.starts_with("show_banners")
+                    && !line.starts_with("ui_theme")
+                    && !line.starts_with("ui_frame")
+                    && !line.starts_with("ui_headings")
+                    && !line.starts_with("show_mascot")
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -343,17 +385,31 @@ mod tests {
             LoadOutcome::Loaded(c) => c,
             LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
         };
-        assert!(!loaded.profiles["default"].clarity_autorun);
-        assert!(loaded.profiles["default"].show_banners);
+        let lp = &loaded.profiles["default"];
+        assert!(!lp.clarity_autorun);
+        assert!(lp.show_banners);
+        assert_eq!(lp.ui_theme, UiTheme::TwilightIndigo);
+        assert_eq!(lp.ui_frame, UiWindowFrame::ClassicBevel);
+        assert_eq!(lp.ui_headings, UiHeadingStyle::ModernSans);
+        assert!(lp.show_mascot);
         let default = config.profiles.get_mut("default").unwrap();
         default.clarity_autorun = true;
         default.show_banners = false;
+        default.ui_theme = UiTheme::MateriaBlue;
+        default.ui_frame = UiWindowFrame::Minimal;
+        default.ui_headings = UiHeadingStyle::RetroMono;
+        default.show_mascot = false;
         config.save_atomic(&path).unwrap();
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
             LoadOutcome::Loaded(c) => c,
             LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
         };
-        assert!(reloaded.profiles["default"].clarity_autorun);
-        assert!(!reloaded.profiles["default"].show_banners);
+        let rp = &reloaded.profiles["default"];
+        assert!(rp.clarity_autorun);
+        assert!(!rp.show_banners);
+        assert_eq!(rp.ui_theme, UiTheme::MateriaBlue);
+        assert_eq!(rp.ui_frame, UiWindowFrame::Minimal);
+        assert_eq!(rp.ui_headings, UiHeadingStyle::RetroMono);
+        assert!(!rp.show_mascot);
     }
 }

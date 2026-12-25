@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     app::{Edition, HelpTopic, Job, Message, Picker, ProviderFilter, Screen, Setup},
-    theme::*,
+    theme::UiStyle,
 };
 use dqxpenguin_core::{
     clarity::{ProviderTier, TranslationProviderInfo, all_translation_providers, provider_info},
@@ -77,20 +77,25 @@ impl Step {
     }
 }
 
-fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Button<'a, Message> {
+fn step_nav<'a>(
+    t: UiStyle,
+    step: Step,
+    current: Step,
+    can_move: bool,
+) -> iced::widget::Button<'a, Message> {
     let is_current = step == current;
     let is_done = step.index() < current.index();
     let indicator: Element<'a, Message> = if is_done {
-        icons::icon(Icon::Check, GREEN, 16)
+        icons::icon(Icon::Check, t.green, 16)
     } else {
-        mono(format!("{:02}", step.index() + 1), 12)
-            .color(if is_current { GOLD } else { SUBTLE })
+        t.mono(format!("{:02}", step.index() + 1), 12)
+            .color(if is_current { t.gold } else { t.subtle })
             .into()
     };
     button(
         row![
             container(indicator).width(20).align_x(Center),
-            label(step.copy().0, 14)
+            t.label(step.copy().0, 14)
         ]
         .spacing(10)
         .align_y(Center),
@@ -102,14 +107,14 @@ fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Butt
         use button::Status::*;
         let (bg, fg, border_color) = match (status, is_current) {
             (_, true) => (
-                Some(GOLD.scale_alpha(0.14).into()),
-                GOLD,
-                GOLD.scale_alpha(0.55),
+                Some(t.gold.scale_alpha(0.14).into()),
+                t.gold,
+                t.gold.scale_alpha(0.55),
             ),
-            (Pressed, false) => (Some(PRESS_BG.into()), IVORY, LINE),
-            (Hovered, false) => (Some(HOVER_BG.into()), IVORY, Color::TRANSPARENT),
-            (Disabled, false) => (None, SUBTLE, Color::TRANSPARENT),
-            (Active, false) => (None, MUTED, Color::TRANSPARENT),
+            (Pressed, false) => (Some(t.press_bg.into()), t.ivory, t.line),
+            (Hovered, false) => (Some(t.hover_bg.into()), t.ivory, Color::TRANSPARENT),
+            (Disabled, false) => (None, t.subtle, Color::TRANSPARENT),
+            (Active, false) => (None, t.muted, Color::TRANSPARENT),
         };
         button::Style {
             background: bg,
@@ -125,30 +130,32 @@ fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Butt
 }
 
 pub fn view(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let can_move = s.job.is_none() && !s.picking;
     let mut steps = column![
-        brand(),
+        t.brand(),
         space().height(20),
-        label("Setup steps", 12).color(SUBTLE)
+        t.label("Setup steps", 12).color(t.subtle)
     ]
     .spacing(4);
     for step in Step::ALL {
-        steps = steps.push(step_nav(step, s.step, can_move));
+        steps = steps.push(step_nav(t, step, s.step, can_move));
     }
     let mut rail_col = steps.push(space().height(Fill));
     if s.can_return_home() {
         rail_col = rail_col
-            .push(subtle_divider())
+            .push(t.subtle_divider())
             .push(space().height(8))
             .push(sidebar_button(
+                t,
                 Icon::ArrowLeft,
                 "Back to Launcher",
                 Some(Message::Screen(Screen::Home)),
             ))
             .push(space().height(8));
     }
-    rail_col = rail_col.push(text("Dragon Quest X Online").size(12).color(SUBTLE));
-    let rail = sidebar(rail_col);
+    rail_col = rail_col.push(text("Dragon Quest X Online").size(12).color(t.subtle));
+    let rail = t.sidebar(rail_col);
 
     let (_, title, subtitle) = s.step.copy();
     let body = match s.step {
@@ -159,13 +166,13 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         Step::Install => install(s),
     };
     let heading_row = row![
-        heading(title, 24).width(Fill),
-        badge(format!("Step {} of 5", s.step.index() + 1), SUBTLE)
+        t.heading(title, 24).width(Fill),
+        t.badge(format!("Step {} of 5", s.step.index() + 1), t.subtle)
     ]
     .spacing(12)
     .align_y(Center);
     let content = column![
-        column![heading_row, text(subtitle).size(14).color(MUTED)].spacing(8),
+        column![heading_row, text(subtitle).size(14).color(t.muted)].spacing(8),
         scrollable(
             container(container(body).width(Fill).max_width(1040))
                 .width(Fill)
@@ -173,7 +180,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         )
         .id("wizard")
         .height(Fill)
-        .style(scroll_style),
+        .style(move |_, status| t.scroll_style(status)),
         footer(s)
     ]
     .spacing(20)
@@ -184,15 +191,16 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
 }
 
 fn footer(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let can_move = s.job.is_none() && !s.picking;
-    let back = action(
+    let back = t.action(
         "Back",
         s.step.previous().filter(|_| can_move).map(Message::Step),
         false,
     );
     let next = match s.step.next() {
-        Some(step) => action("Continue", can_move.then_some(Message::Step(step)), true),
-        None => action(
+        Some(step) => t.action("Continue", can_move.then_some(Message::Step(step)), true),
+        None => t.action(
             "Finish Setup",
             s.can_finish().then_some(Message::Finish),
             true,
@@ -200,15 +208,17 @@ fn footer(s: &Setup) -> Element<'_, Message> {
     };
     let mut footer = column![].spacing(8);
     if let Some(e) = &s.error {
-        footer = footer.push(callout(
-            row![
-                icons::icon(Icon::Alert, RED, 16),
-                text(e).size(13).color(IVORY).width(Fill)
-            ]
-            .spacing(12)
-            .align_y(Center),
-            RED,
-        ));
+        footer = footer.push(
+            t.callout(
+                row![
+                    icons::icon(Icon::Alert, t.red, 16),
+                    text(e).size(13).color(t.ivory).width(Fill)
+                ]
+                .spacing(12)
+                .align_y(Center),
+                t.red,
+            ),
+        );
     }
     let status = if let Some(job) = s.job {
         job.activity()
@@ -225,7 +235,7 @@ fn footer(s: &Setup) -> Element<'_, Message> {
                 back,
                 text(status)
                     .size(13)
-                    .color(GOLD)
+                    .color(t.gold)
                     .width(Fill)
                     .align_x(Center),
                 next
@@ -237,6 +247,7 @@ fn footer(s: &Setup) -> Element<'_, Message> {
 }
 
 fn folder_checks(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let Some(check) = &s.check else {
         return text(if s.scanning {
             "Checking free space, game files and saves…"
@@ -244,7 +255,7 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
             "Re-check the folder to see its status."
         })
         .size(13)
-        .color(MUTED)
+        .color(t.muted)
         .into();
     };
     let deps = &check.report.dependencies;
@@ -253,12 +264,12 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         |bytes| format!("{:.1} GiB free", bytes as f64 / (1u64 << 30) as f64),
     );
     let (disk_icon, disk_label, disk_accent) = match deps.disk_status {
-        DiskSpaceStatus::Sufficient => (Icon::Check, "Ready", GREEN),
-        DiskSpaceStatus::MinimumOnly => (Icon::Alert, "Minimum only", AMBER),
-        DiskSpaceStatus::Insufficient => (Icon::Alert, "Low space", AMBER),
-        DiskSpaceStatus::Unknown => (Icon::Info, "Unknown", SUBTLE),
+        DiskSpaceStatus::Sufficient => (Icon::Check, "Ready", t.green),
+        DiskSpaceStatus::MinimumOnly => (Icon::Alert, "Minimum only", t.amber),
+        DiskSpaceStatus::Insufficient => (Icon::Alert, "Low space", t.amber),
+        DiskSpaceStatus::Unknown => (Icon::Info, "Unknown", t.subtle),
     };
-    let disk = status_row(
+    let disk = t.status_row(
         disk_icon,
         disk_accent,
         "Disk Space",
@@ -267,37 +278,38 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         disk_accent,
     );
     let game = if s.game() {
-        status_row(
+        t.status_row(
             Icon::Check,
-            GREEN,
+            t.green,
             "Game files in this folder",
             "You can use this installation.",
             "Found",
-            GREEN,
+            t.green,
         )
     } else {
-        status_row(
+        t.status_row(
             Icon::Folder,
-            SUBTLE,
+            t.subtle,
             "Game files in this folder",
             "For a new trial, you can keep this folder.",
             "Not found",
-            SUBTLE,
+            t.subtle,
         )
     };
     let saves: Element<'_, Message> = if check.report.easy_play.is_some() {
         column![
-            status_row(
+            t.status_row(
                 Icon::Alert,
-                AMBER,
+                t.amber,
                 "Easy Play saves",
                 "Local character save data found in this folder.",
                 "Protect saves",
-                AMBER,
+                t.amber,
             ),
             notice_with_help(
+                t,
                 "Deleting this folder can erase unregistered Easy Play characters.",
-                AMBER,
+                t.amber,
                 HelpTopic::EasyPlay,
                 s.expanded_help,
             ),
@@ -305,21 +317,22 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         .spacing(8)
         .into()
     } else {
-        status_row(
+        t.status_row(
             Icon::Info,
-            SUBTLE,
+            t.subtle,
             "Easy Play saves",
             "No local save data detected in this folder.",
             "None found",
-            SUBTLE,
+            t.subtle,
         )
     };
-    column![disk, subtle_divider(), game, subtle_divider(), saves]
+    column![disk, t.subtle_divider(), game, t.subtle_divider(), saves]
         .spacing(12)
         .into()
 }
 
 fn folder(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let detected: Vec<_> = if !s.picked_matches.is_empty() {
         s.picked_matches.iter().collect()
     } else if let Some(check) = &s.check {
@@ -334,12 +347,12 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     let promote_detected = !s.game() && !detected.is_empty();
 
     let mut controls = row![
-        action(
+        t.action(
             "Browse Folder…",
             (!s.busy()).then_some(Message::Browse(Picker::Folder)),
             !promote_detected
         ),
-        action(
+        t.action(
             "Use Default",
             (!s.busy()).then_some(Message::DefaultFolder),
             false
@@ -347,17 +360,17 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     ]
     .spacing(8);
     if !s.busy() {
-        controls = controls.push(action("Check Folder", Some(Message::Scan), false));
+        controls = controls.push(t.action("Check Folder", Some(Message::Scan), false));
     }
 
-    let selected_card = card(
+    let selected_card = t.card(
         column![
-            heading("Selected folder", 16),
-            panel(
-                mono(s.profile().prefix_dir.display().to_string(), 13)
+            t.heading("Selected folder", 16),
+            t.panel(
+                t.mono(s.profile().prefix_dir.display().to_string(), 13)
                     .wrapping(text::Wrapping::WordOrGlyph),
-                INSET,
-                LINE
+                t.inset,
+                t.line
             )
             .padding(12)
             .width(Fill),
@@ -366,37 +379,37 @@ fn folder(s: &Setup) -> Element<'_, Message> {
                 "For an existing game, choose DRAGON QUEST X, drive_c, or the folder containing drive_c."
             )
             .size(13)
-            .color(MUTED)
+            .color(t.muted)
         ]
         .spacing(12),
     );
 
     let detected_card = (!detected.is_empty()).then(|| {
         let mut list = column![
-            heading("Games found on this computer", 16),
+            t.heading("Games found on this computer", 16),
             text("Choose a game to select its folder and check for saves.")
                 .size(13)
-                .color(MUTED)
+                .color(t.muted)
         ]
         .spacing(8);
         for item in detected {
             let mut meta = row![
-                icons::icon(Icon::Folder, GOLD, 16),
-                mono(item.prefix_dir.display().to_string(), 13)
-                    .color(IVORY)
+                icons::icon(Icon::Folder, t.gold, 16),
+                t.mono(item.prefix_dir.display().to_string(), 13)
+                    .color(t.ivory)
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Fill),
             ]
             .spacing(12)
             .align_y(Center);
             if item.easy_play_detected {
-                meta = meta.push(badge("Easy Play saves", AMBER));
+                meta = meta.push(t.badge("Easy Play saves", t.amber));
             }
             list = list.push(
-                panel(
+                t.panel(
                     row![
                         meta,
-                        action(
+                        t.action(
                             "Use This Game",
                             (!s.busy())
                                 .then_some(Message::SelectDiscovered(item.prefix_dir.clone())),
@@ -405,14 +418,14 @@ fn folder(s: &Setup) -> Element<'_, Message> {
                     ]
                     .spacing(12)
                     .align_y(Center),
-                    INSET,
-                    LINE,
+                    t.inset,
+                    t.line,
                 )
                 .padding(12)
                 .width(Fill),
             );
         }
-        card(list)
+        t.card(list)
     });
 
     let mut body = column![].spacing(16);
@@ -428,11 +441,11 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     }
 
     if let Some(root) = &s.standalone_hint {
-        body = body.push(callout(
+        body = body.push(t.callout(
             column![
                 row![
-                    icons::icon(Icon::Alert, AMBER, 16),
-                    heading("Standalone game folder detected", 16)
+                    icons::icon(Icon::Alert, t.amber, 16),
+                    t.heading("Standalone game folder detected", 16)
                 ]
                 .spacing(8)
                 .align_y(Center),
@@ -441,34 +454,38 @@ fn folder(s: &Setup) -> Element<'_, Message> {
                     root.display()
                 ))
                 .size(13)
-                .color(MUTED)
+                .color(t.muted)
                 .wrapping(text::Wrapping::WordOrGlyph),
             ]
             .spacing(8),
-            AMBER,
+            t.amber,
         ));
     }
 
-    body.push(card(
-        column![heading("Selected folder checks", 16), folder_checks(s)].spacing(12),
-    ))
+    body.push(
+        t.card(column![t.heading("Selected folder checks", 16), folder_checks(s)].spacing(12)),
+    )
     .into()
 }
 
 fn option<'a>(
+    t: UiStyle,
     title: &'a str,
     description: &'a str,
     selected: bool,
     message: Message,
 ) -> Element<'a, Message> {
-    choice(
+    t.choice(
         row![
-            column![label(title, 14), text(description).size(13).color(MUTED)]
-                .spacing(4)
-                .width(Fill),
-            badge(
+            column![
+                t.label(title, 14),
+                text(description).size(13).color(t.muted)
+            ]
+            .spacing(4)
+            .width(Fill),
+            t.badge(
                 if selected { "Selected" } else { "Select" },
-                if selected { GOLD } else { SUBTLE }
+                if selected { t.gold } else { t.subtle }
             )
         ]
         .align_y(Center)
@@ -480,15 +497,18 @@ fn option<'a>(
 }
 
 fn edition(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let trial = s.edition == Edition::Trial;
     let mut body = column![
         option(
+            t,
             "Free Trial (Recommended)",
             "Download the official installer from Square Enix or use your own trial ZIP.",
             trial,
             Message::Edition(Edition::Trial)
         ),
         option(
+            t,
             "Existing Game or Expansion",
             "Use the game in your selected folder. Expansions require the base game.",
             !trial,
@@ -505,15 +525,15 @@ fn edition(s: &Setup) -> Element<'_, Message> {
                         .size(13)
                         .wrapping(text::Wrapping::WordOrGlyph),
                 )
-                .push(action(
+                .push(t.action(
                     "Use official download",
                     Some(Message::AutomaticDownload),
                     false,
                 ));
         } else {
-            source = source.push(heading("Automatic download from Square Enix", 16));
+            source = source.push(t.heading("Automatic download from Square Enix", 16));
         }
-        source = source.push(action(
+        source = source.push(t.action(
             "Choose DQXInstaller_ft.zip…",
             (!s.busy()).then_some(Message::Browse(Picker::Trial)),
             false,
@@ -536,19 +556,21 @@ fn edition(s: &Setup) -> Element<'_, Message> {
                     .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
-        source = source.push(action(
+        source = source.push(t.action(
             "Choose Setup.exe or DQXVerNInstaller.exe…",
             (!s.busy()).then_some(Message::Browse(Picker::Expansion)),
             false,
         ));
     }
-    body = body.push(card(
-        source.push(
-            text("Only use installer files you trust from Square Enix.")
-                .size(13)
-                .color(MUTED),
+    body = body.push(
+        t.card(
+            source.push(
+                text("Only use installer files you trust from Square Enix.")
+                    .size(13)
+                    .color(t.muted),
+            ),
         ),
-    ));
+    );
     body.into()
 }
 
@@ -598,15 +620,18 @@ pub(crate) fn filtered_providers(
 }
 
 fn translation(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let enabled = s.profile().clarity_enabled;
     let mut body = column![
         option(
+            t,
             "Japanese Only (Official Client)",
             "Keep the original game text",
             !enabled,
             Message::Clarity(false)
         ),
         option(
+            t,
             "English with DQXClarity",
             "Use a third-party tool for English text",
             enabled,
@@ -623,24 +648,24 @@ fn translation(s: &Setup) -> Element<'_, Message> {
             (ProviderFilter::Paid, "Paid (3)"),
             (ProviderFilter::All, "All (11)"),
         ] {
-            filters = filters.push(chip(
+            filters = filters.push(t.chip(
                 name,
                 s.provider_filter == filter,
                 Some(Message::ProviderFilter(filter)),
             ));
         }
         body = body
-            .push(notice_with_help(
+            .push(notice_with_help(t,
                 "DQXClarity is an optional third-party tool. Sign in through the official launcher to keep your password out of DQXClarity.",
-                AMBER,
+                t.amber,
                 HelpTopic::ClaritySafety,
                 s.expanded_help,
             ))
-            .push(heading("Translation provider", 16))
+            .push(t.heading("Translation provider", 16))
             .push(
                 text(PROVIDER_HINT)
                     .size(13)
-                    .color(MUTED),
+                    .color(t.muted),
             )
             .push(filters.wrap());
         for provider in filtered_providers(s.provider_filter, s.profile().translation_provider) {
@@ -651,113 +676,116 @@ fn translation(s: &Setup) -> Element<'_, Message> {
                 ProviderTier::Diagnostic => "Diagnostic",
             };
             let selected = s.profile().translation_provider == provider.kind;
-            body = body.push(choice(
-                column![
-                    row![
-                        label(provider.display_name, 14).width(Fill),
-                        badge(tier, if selected { GOLD } else { SUBTLE })
+            body = body.push(
+                t.choice(
+                    column![
+                        row![
+                            t.label(provider.display_name, 14).width(Fill),
+                            t.badge(tier, if selected { t.gold } else { t.subtle })
+                        ]
+                        .spacing(12)
+                        .align_y(Center),
+                        text(provider_notes(provider)).size(13).color(t.muted)
                     ]
-                    .spacing(12)
-                    .align_y(Center),
-                    text(provider_notes(provider)).size(13).color(MUTED)
-                ]
-                .spacing(4),
-                selected,
-                Message::Provider(provider.kind),
-            ));
+                    .spacing(4),
+                    selected,
+                    Message::Provider(provider.kind),
+                ),
+            );
         }
     }
     body.into()
 }
 
 fn check(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let mut body = column![].spacing(16);
     if let Some(check) = &s.check {
         let report = &check.report;
         let deps = &report.dependencies;
         let engine = if check.engine {
-            status_row(
+            t.status_row(
                 Icon::Check,
-                GREEN,
+                t.green,
                 "Compatibility Engine",
                 "Available for this game folder.",
                 "Ready",
-                GREEN,
+                t.green,
             )
         } else {
-            status_row(
+            t.status_row(
                 Icon::Alert,
-                AMBER,
+                t.amber,
                 "Compatibility Engine",
                 "The selected engine is missing. Install it before running a game installer.",
                 "Missing",
-                AMBER,
+                t.amber,
             )
         };
         let language = if deps.ja_jp_locale {
-            status_row(
+            t.status_row(
                 Icon::Check,
-                GREEN,
+                t.green,
                 "Japanese Text Support",
                 "Japanese language settings detected.",
                 "Found",
-                GREEN,
+                t.green,
             )
         } else {
-            status_row(
+            t.status_row(
                 Icon::Alert,
-                AMBER,
+                t.amber,
                 "Japanese Text Support",
                 "Some characters may display incorrectly.",
                 "Check",
-                AMBER,
+                t.amber,
             )
         };
         let video = if deps.gstreamer.missing.is_empty() {
-            status_row(
+            t.status_row(
                 Icon::Check,
-                GREEN,
+                t.green,
                 "Cutscene Video Support",
                 "System video components detected.",
                 "Found",
-                GREEN,
+                t.green,
             )
         } else {
-            status_row(
+            t.status_row(
                 Icon::Alert,
-                AMBER,
+                t.amber,
                 "Cutscene Video Support",
                 "System support is incomplete or unknown. The engine may supply its own video support.",
                 "Check",
-                AMBER,
+                t.amber,
             )
         };
         let graphics = if deps.multi_gpu_detected {
-            status_row(
+            t.status_row(
                 Icon::Alert,
-                AMBER,
+                t.amber,
                 "Graphics Cards",
                 "Multiple cards found. You can pick the faster one in Settings.",
                 "Multiple",
-                AMBER,
+                t.amber,
             )
         } else if deps.gpus.is_empty() {
-            status_row(
+            t.status_row(
                 Icon::Info,
-                SUBTLE,
+                t.subtle,
                 "Graphics Cards",
                 "Could not identify a graphics card.",
                 "Unknown",
-                SUBTLE,
+                t.subtle,
             )
         } else {
-            status_row(
+            t.status_row(
                 Icon::Check,
-                GREEN,
+                t.green,
                 "Graphics Cards",
                 "One card detected.",
                 "Found",
-                GREEN,
+                t.green,
             )
         };
         let has_system_note = !check.engine
@@ -765,27 +793,28 @@ fn check(s: &Setup) -> Element<'_, Message> {
             || !deps.gstreamer.missing.is_empty()
             || deps.multi_gpu_detected;
         let mut system_card = column![
-            heading("System compatibility", 16),
+            t.heading("System compatibility", 16),
             engine,
-            subtle_divider(),
+            t.subtle_divider(),
             language,
-            subtle_divider(),
+            t.subtle_divider(),
             video,
-            subtle_divider(),
+            t.subtle_divider(),
             graphics,
         ]
         .spacing(8);
         if has_system_note {
             system_card = system_card.push(notice_with_help(
+                t,
                 "One or more checks need attention — learn what they mean before continuing.",
-                GOLD,
+                t.gold,
                 HelpTopic::SystemChecks,
                 s.expanded_help,
             ));
         }
-        body = body.push(card(system_card)).push(card(
-            column![heading("Selected game folder", 16), folder_checks(s)].spacing(12),
-        ));
+        body = body.push(t.card(system_card)).push(
+            t.card(column![t.heading("Selected game folder", 16), folder_checks(s)].spacing(12)),
+        );
         if s.details {
             let details = format!(
                 "Backend  {:?}\nSystem umu-run  {}   /   Proton builds  {}   /   System Wine  {}\nja_JP.UTF-8  {}   /   Winetricks  {}   /   Gecko  {}\nMissing GStreamer components  {}\nGraphics cards  {}",
@@ -800,10 +829,10 @@ fn check(s: &Setup) -> Element<'_, Message> {
                 deps.gpus.join("\n")
             );
             body = body.push(
-                panel(
-                    text(details).font(Font::MONOSPACE).size(13).color(MUTED),
-                    INSET,
-                    LINE,
+                t.panel(
+                    text(details).font(Font::MONOSPACE).size(13).color(t.muted),
+                    t.inset,
+                    t.line,
                 )
                 .padding(16)
                 .width(Fill),
@@ -812,8 +841,8 @@ fn check(s: &Setup) -> Element<'_, Message> {
     }
     body.push(
         row![
-            action("Re-check", (!s.busy()).then_some(Message::Scan), true),
-            action(
+            t.action("Re-check", (!s.busy()).then_some(Message::Scan), true),
+            t.action(
                 if s.details {
                     "Hide Technical Details"
                 } else {
@@ -829,28 +858,29 @@ fn check(s: &Setup) -> Element<'_, Message> {
 }
 
 fn install(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let run = |job| s.allowed(job).then_some(Message::Start(job));
     let mut actions = row![
-        action("Save Settings", run(Job::Save), !s.saved),
-        action("Check Folder", (!s.busy()).then_some(Message::Scan), false)
+        t.action("Save Settings", run(Job::Save), !s.saved),
+        t.action("Check Folder", (!s.busy()).then_some(Message::Scan), false)
     ]
     .spacing(8);
     let mut hint = "Save your settings and confirm the game files to finish.";
     match s.edition {
         Edition::Trial if !s.game() => {
-            actions = actions.push(action("Install Free Trial", run(Job::Trial), s.saved));
+            actions = actions.push(t.action("Install Free Trial", run(Job::Trial), s.saved));
             hint = "Keep the default installation folder in the Square Enix installer.";
         }
         Edition::Existing if !s.game() => {
             hint = "Select a folder with the base game or choose Free Trial."
         }
         Edition::Existing if s.expansion.is_some() => {
-            actions = actions.push(action("Run Expansion Installer", run(Job::Expansion), true));
+            actions = actions.push(t.action("Run Expansion Installer", run(Job::Expansion), true));
         }
         _ => {}
     }
     if s.profile().clarity_enabled {
-        actions = actions.push(action("Install DQXClarity", run(Job::Clarity), false));
+        actions = actions.push(t.action("Install DQXClarity", run(Job::Clarity), false));
     }
     if s.check.is_none() && !s.scanning {
         hint = "Choose Check Folder before installing.";
@@ -868,9 +898,9 @@ fn install(s: &Setup) -> Element<'_, Message> {
     }
 
     let mut checklist = column![
-        status_row(
+        t.status_row(
             if s.saved { Icon::Check } else { Icon::Info },
-            if s.saved { GREEN } else { AMBER },
+            if s.saved { t.green } else { t.amber },
             "Settings",
             if s.saved {
                 "Your preferences are saved."
@@ -878,12 +908,12 @@ fn install(s: &Setup) -> Element<'_, Message> {
                 "Save your choices before finishing setup."
             },
             if s.saved { "Saved" } else { "Not saved" },
-            if s.saved { GREEN } else { AMBER },
+            if s.saved { t.green } else { t.amber },
         ),
-        subtle_divider(),
-        status_row(
+        t.subtle_divider(),
+        t.status_row(
             if s.game() { Icon::Check } else { Icon::Folder },
-            if s.game() { GREEN } else { SUBTLE },
+            if s.game() { t.green } else { t.subtle },
             "Game files",
             if s.game() {
                 "Dragon Quest X detected in the selected folder."
@@ -891,34 +921,34 @@ fn install(s: &Setup) -> Element<'_, Message> {
                 "Run the trial installer or choose an existing game folder."
             },
             if s.game() { "Found" } else { "Needed" },
-            if s.game() { GREEN } else { AMBER },
+            if s.game() { t.green } else { t.amber },
         ),
     ]
     .spacing(12);
     if s.profile().clarity_enabled {
         let provider = provider_info(s.profile().translation_provider);
         let clarity_ok = s.check.as_ref().is_some_and(|c| c.report.clarity.installed);
-        checklist = checklist.push(subtle_divider()).push(status_row(
+        checklist = checklist.push(t.subtle_divider()).push(t.status_row(
             if clarity_ok { Icon::Check } else { Icon::Info },
-            if clarity_ok { GREEN } else { GOLD },
+            if clarity_ok { t.green } else { t.gold },
             "DQXClarity (Optional)",
             format!(
                 "Installs separately after game detection · Provider for new installs · {}",
                 provider.display_name
             ),
             if clarity_ok { "Installed" } else { "Optional" },
-            if clarity_ok { GREEN } else { SUBTLE },
+            if clarity_ok { t.green } else { t.subtle },
         ));
     }
 
     let mut summary = column![
-        mono(s.profile().prefix_dir.display().to_string(), 13)
+        t.mono(s.profile().prefix_dir.display().to_string(), 13)
             .wrapping(text::Wrapping::WordOrGlyph)
-            .color(MUTED),
+            .color(t.muted),
         checklist,
-        subtle_divider(),
+        t.subtle_divider(),
         actions.wrap(),
-        text(hint).size(13).color(GOLD)
+        text(hint).size(13).color(t.gold)
     ]
     .spacing(12);
     let local = match s.edition {
@@ -931,12 +961,16 @@ fn install(s: &Setup) -> Element<'_, Message> {
             text(format!("Selected installer · {}", path.display()))
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .size(13)
-                .color(MUTED),
+                .color(t.muted),
         );
     }
-    column![card(summary), heading("What to Click", 16), guide(s.guide)]
-        .spacing(16)
-        .into()
+    column![
+        t.card(summary),
+        t.heading("What to Click", 16),
+        guide(t, s.guide)
+    ]
+    .spacing(16)
+    .into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -946,26 +980,31 @@ pub enum Guide {
     Config,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuideTone {
+    Success,
+    Danger,
+    Progress,
+    Warning,
+}
+
 struct Reference {
     japanese: &'static str,
     romaji: &'static str,
     meaning: &'static str,
-    accent: Color,
-    tag: Option<(&'static str, Color)>,
+    tag: Option<(&'static str, GuideTone)>,
 }
 
 const fn entry(
     japanese: &'static str,
     romaji: &'static str,
     meaning: &'static str,
-    accent: Color,
-    tag: Option<(&'static str, Color)>,
+    tag: Option<(&'static str, GuideTone)>,
 ) -> Reference {
     Reference {
         japanese,
         romaji,
         meaning,
-        accent,
         tag,
     }
 }
@@ -977,42 +1016,31 @@ impl Guide {
                 "一括インストール",
                 "Ikkatsu Insutōru",
                 "Install All — keep the default install folder",
-                GREEN,
-                Some(("Click this", GREEN)),
+                Some(("Click this", GuideTone::Success)),
             ),
             entry(
                 "一括アンインストール",
                 "Ikkatsu Aninsutōru",
                 "Uninstall All — removes installed game files",
-                RED,
-                Some(("Do not click", RED)),
+                Some(("Do not click", GuideTone::Danger)),
             ),
             entry(
                 "インストール済",
                 "Insutōru zumi",
                 "Installed (blue OK icon)",
-                GOLD,
-                Some(("Done", GOLD)),
+                Some(("Done", GuideTone::Progress)),
             ),
             entry(
                 "インストール中",
                 "Insutōru chū",
                 "Installing (hourglass icon)",
-                GOLD,
-                Some(("In progress", GOLD)),
+                Some(("In progress", GuideTone::Progress)),
             ),
-            entry(
-                "未インストール",
-                "Mi insutōru",
-                "Not yet installed",
-                LINE,
-                None,
-            ),
+            entry("未インストール", "Mi insutōru", "Not yet installed", None),
             entry(
                 "終了する",
                 "Shūryō suru",
                 "Close / Exit after all versions show OK",
-                LINE,
                 None,
             ),
         ];
@@ -1021,58 +1049,41 @@ impl Guide {
                 "バージョンアップ進行状況",
                 "Bājon appu shinkō jōkyō",
                 "Update Progress — expect about 30 GB and one restart as the launcher updates itself",
-                GOLD,
                 None,
             ),
-            entry("コンフィグ", "Konfigu", "Config Tool", LINE, None),
-            entry("プレイ", "Purei", "Play", GREEN, None),
-            entry(
-                "バージョンアップ",
-                "Bājon appu",
-                "Version Update",
-                LINE,
-                None,
-            ),
+            entry("コンフィグ", "Konfigu", "Config Tool", None),
+            entry("プレイ", "Purei", "Play", None),
+            entry("バージョンアップ", "Bājon appu", "Version Update", None),
             entry(
                 "スクウェア・エニックス アカウントでプレイ",
                 "Sukuwea Enikkusu akaunto de purei",
                 "Play with Square Enix Account",
-                GREEN,
-                Some(("Recommended", GREEN)),
+                Some(("Recommended", GuideTone::Success)),
             ),
             entry(
                 "かんたんプレイ",
                 "Kantan Purei",
                 "Easy Play — local-only character. Deleting the game folder permanently erases unregistered characters.",
-                AMBER,
-                Some(("Local saves", AMBER)),
+                Some(("Local saves", GuideTone::Warning)),
             ),
         ];
         const CONFIG: &[Reference] = &[
-            entry("画面設定", "Gamen settei", "Display Settings", LINE, None),
+            entry("画面設定", "Gamen settei", "Display Settings", None),
             entry(
                 "仮想フルスクリーン",
                 "Kasō furu sukurīn",
                 "Virtual Fullscreen",
-                GREEN,
-                Some(("Recommended", GREEN)),
+                Some(("Recommended", GuideTone::Success)),
             ),
-            entry(
-                "サウンド設定",
-                "Saundo settei",
-                "Audio Settings",
-                LINE,
-                None,
-            ),
+            entry("サウンド設定", "Saundo settei", "Audio Settings", None),
             entry(
                 "ゲームパッド設定",
                 "Gēmu paddo settei",
                 "Controller Settings",
-                LINE,
                 None,
             ),
-            entry("決定", "Kettei", "Confirm & Save", GOLD, None),
-            entry("キャンセル", "Kyanseru", "Cancel", LINE, None),
+            entry("決定", "Kettei", "Confirm & Save", None),
+            entry("キャンセル", "Kyanseru", "Cancel", None),
         ];
         match self {
             Self::Installer => INSTALLER,
@@ -1082,15 +1093,15 @@ impl Guide {
     }
 }
 
-pub(crate) fn guide(tab: Guide) -> Element<'static, Message> {
+pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
     let mut tabs = row![].spacing(8);
     for (id, name) in [
         (Guide::Installer, "1. Installer"),
         (Guide::Launcher, "2. Launcher & Patching"),
         (Guide::Config, "3. Config Tool"),
     ] {
-        tabs = tabs.push(choice(
-            label(name, 14).align_x(Center).width(Fill),
+        tabs = tabs.push(t.choice(
+            t.label(name, 14).align_x(Center).width(Fill),
             tab == id,
             Message::Guide(id),
         ));
@@ -1100,39 +1111,47 @@ pub(crate) fn guide(tab: Guide) -> Element<'static, Message> {
         Guide::Launcher => "DQXLauncher",
         Guide::Config => "DQXConfig",
     };
-    let mut body = column![tabs, label(title, 13).color(MUTED)].spacing(8);
+    let mut body = column![tabs, t.label(title, 13).color(t.muted)].spacing(8);
     for item in tab.entries() {
-        let jp_pill = panel(
-            column![
-                label(item.japanese, 14).wrapping(text::Wrapping::WordOrGlyph),
-                text(item.romaji).color(MUTED).size(12)
-            ]
-            .spacing(4),
-            INSET,
-            LINE,
-        )
-        .width(240)
-        .padding([8, 12]);
-        let danger_row = item.accent == RED;
+        let jp_pill = t
+            .panel(
+                column![
+                    t.label(item.japanese, 14)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    text(item.romaji).color(t.muted).size(12)
+                ]
+                .spacing(4),
+                t.inset,
+                t.line,
+            )
+            .width(240)
+            .padding([8, 12]);
+        let danger_row = matches!(item.tag, Some((_, GuideTone::Danger)));
         let bg = if danger_row {
-            RED.scale_alpha(0.08)
+            t.red.scale_alpha(0.08)
         } else {
-            INSET
+            t.inset
         };
         let border = if danger_row {
-            RED.scale_alpha(0.38)
+            t.red.scale_alpha(0.38)
         } else {
-            LINE
+            t.line
         };
-        let mut right = row![text(item.meaning).size(14).color(IVORY).width(Fill)]
+        let mut right = row![text(item.meaning).size(14).color(t.ivory).width(Fill)]
             .spacing(12)
             .align_y(Center)
             .width(Fill);
-        if let Some((tag_label, tag_color)) = item.tag {
-            right = right.push(badge(tag_label, tag_color));
+        if let Some((tag_label, tone)) = item.tag {
+            let tag_color = match tone {
+                GuideTone::Success => t.green,
+                GuideTone::Danger => t.red,
+                GuideTone::Progress => t.gold,
+                GuideTone::Warning => t.amber,
+            };
+            right = right.push(t.badge(tag_label, tag_color));
         }
         body = body.push(
-            panel(row![jp_pill, right].spacing(16).align_y(Center), bg, border)
+            t.panel(row![jp_pill, right].spacing(16).align_y(Center), bg, border)
                 .padding(12)
                 .width(Fill),
         );
@@ -1269,8 +1288,7 @@ mod tests {
                     .unwrap();
                 assert!(!item.romaji.is_empty() && !item.meaning.is_empty());
                 if *label == "一括アンインストール" {
-                    assert_eq!(item.accent, RED);
-                    assert_eq!(item.tag, Some(("Do not click", RED)));
+                    assert_eq!(item.tag, Some(("Do not click", GuideTone::Danger)));
                 }
             }
         }

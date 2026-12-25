@@ -1,8 +1,5 @@
 use super::icons::{self, Icon};
-use crate::{
-    app::{Job, Message, Picker, Setup},
-    theme::*,
-};
+use crate::app::{Job, Message, Picker, Setup};
 use dqxpenguin_core::{
     Result,
     config::ProfileConfig,
@@ -48,8 +45,9 @@ impl Preview {
 }
 
 pub fn view(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
     let tab = |name, format| {
-        chip(
+        t.chip(
             name,
             s.format == format,
             (!s.busy()).then_some(Message::Format(format)),
@@ -57,17 +55,17 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     };
     let notice = "Review before sharing. This report includes hardware, software versions, and whether local saves exist. Nothing is uploaded automatically.";
     let mut body = column![
-        callout(
+        t.callout(
             row![
-                icons::icon(Icon::Shield, GOLD, 16),
-                text(notice).size(13).color(IVORY).width(Fill),
+                icons::icon(Icon::Shield, t.gold, 16),
+                text(notice).size(13).color(t.ivory).width(Fill),
             ]
             .spacing(12)
             .align_y(Center),
-            GOLD,
+            t.gold,
         ),
         row![
-            action(
+            t.action(
                 if s.preview.is_some() {
                     "Refresh Preview"
                 } else {
@@ -79,7 +77,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             space().width(Fill),
             tab("Text", Format::Text),
             tab("JSON", Format::Json),
-            action(
+            t.action(
                 "Save Report…",
                 s.allowed(Job::Export)
                     .then_some(Message::Browse(Picker::Report(s.format))),
@@ -99,15 +97,18 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         };
         let line_count = contents.lines().count();
         body = body
-            .push(mono(format!("Preview — {fmt_name} ({line_count} lines)"), 12).color(MUTED))
             .push(
-                panel(
+                t.mono(format!("Preview — {fmt_name} ({line_count} lines)"), 12)
+                    .color(t.muted),
+            )
+            .push(
+                t.panel(
                     text(contents)
                         .font(Font::MONOSPACE)
                         .size(13)
                         .wrapping(text::Wrapping::WordOrGlyph),
-                    INSET,
-                    LINE,
+                    t.inset,
+                    t.line,
                 )
                 .padding(16)
                 .width(Fill),
@@ -115,53 +116,55 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     } else {
         let bullet_list = |title, kind, tint, items: &[&str]| {
             let mut col = column![
-                row![icons::icon(kind, tint, 16), heading(title, 16)]
+                row![icons::icon(kind, tint, 16), t.heading(title, 16)]
                     .spacing(8)
                     .align_y(Center)
             ]
             .spacing(8)
             .width(Fill);
             for item in items {
-                col = col.push(text(format!("• {item}")).size(13).color(MUTED));
+                col = col.push(text(format!("• {item}")).size(13).color(t.muted));
             }
             col
         };
-        body = body.push(card(
-            column![
-                row![
-                    bullet_list(
-                        "Included in report",
-                        Icon::Check,
-                        GREEN,
-                        &[
-                            "Linux OS and graphics hardware",
-                            "Compatibility engine and versions",
-                            "Game and DQXClarity install status",
-                            "Sanitized error categories and exit codes",
-                            "Easy Play save count only",
-                        ],
-                    ),
-                    bullet_list(
-                        "Never included",
-                        Icon::Shield,
-                        GOLD,
-                        &[
-                            "Square Enix logins or passwords",
-                            "DQXClarity API keys or user_settings.ini",
-                            "Cookies, tokens, or IP addresses",
-                            "Home paths or Linux username",
-                            "Raw Proton logs",
-                        ],
-                    ),
+        body = body.push(
+            t.card(
+                column![
+                    row![
+                        bullet_list(
+                            "Included in report",
+                            Icon::Check,
+                            t.green,
+                            &[
+                                "Linux OS and graphics hardware",
+                                "Compatibility engine and versions",
+                                "Game and DQXClarity install status",
+                                "Sanitized error categories and exit codes",
+                                "Easy Play save count only",
+                            ],
+                        ),
+                        bullet_list(
+                            "Never included",
+                            Icon::Shield,
+                            t.gold,
+                            &[
+                                "Square Enix logins or passwords",
+                                "DQXClarity API keys or user_settings.ini",
+                                "Cookies, tokens, or IP addresses",
+                                "Home paths or Linux username",
+                                "Raw Proton logs",
+                            ],
+                        ),
+                    ]
+                    .spacing(24),
+                    t.subtle_divider(),
+                    text("Click Generate Preview above to review the exact report before saving")
+                        .size(13)
+                        .color(t.muted),
                 ]
-                .spacing(24),
-                subtle_divider(),
-                text("Click Generate Preview above to review the exact report before saving")
-                    .size(13)
-                    .color(MUTED),
-            ]
-            .spacing(16),
-        ));
+                .spacing(16),
+            ),
+        );
     }
     body.into()
 }

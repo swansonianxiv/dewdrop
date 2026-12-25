@@ -3,6 +3,7 @@ use std::{
     sync::Arc,
 };
 
+use crate::theme::UiStyle;
 use crate::views::{
     self,
     diagnostics::Preview,
@@ -17,7 +18,10 @@ use dqxpenguin_core::{
         EnglishPackUpdateStatus, evaluate_clarity_updates, fetch_latest_clarity_release,
         inspect_clpk,
     },
-    config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind},
+    config::{
+        AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind,
+        UiHeadingStyle, UiTheme, UiWindowFrame,
+    },
     diagnostics::{DiagnosticErrorCategory, DiagnosticExportFormat, export_report},
     game::{
         DiscoveredInstall, InstallCoordinator, InstallLaunchOptions, PrefixSelection,
@@ -337,6 +341,10 @@ pub enum Message {
     BannerNext,
     BannerOpen,
     ToggleBanners,
+    Theme(UiTheme),
+    WindowFrame(UiWindowFrame),
+    HeadingStyle(UiHeadingStyle),
+    ToggleMascot,
     Autorun,
     Advanced,
     Backend(BackendKind),
@@ -515,6 +523,14 @@ impl App {
         }
     }
 
+    pub fn theme(&self) -> iced::Theme {
+        match self {
+            Self::Ready(setup) => setup.style(),
+            Self::Loading | Self::Failed(_) => UiStyle::default(),
+        }
+        .iced_theme()
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         views::view(self)
     }
@@ -611,6 +627,10 @@ impl Setup {
 
     pub fn profile(&self) -> &ProfileConfig {
         &self.config.profiles[&self.config.active_profile]
+    }
+
+    pub fn style(&self) -> UiStyle {
+        UiStyle::from_profile(self.profile())
     }
 
     fn edit(&mut self) -> &mut ProfileConfig {
@@ -1082,6 +1102,14 @@ impl Setup {
                     return self.check_clarity_updates();
                 }
             }
+            M::Theme(theme) if theme != self.profile().ui_theme => self.edit().ui_theme = theme,
+            M::WindowFrame(frame) if frame != self.profile().ui_frame => {
+                self.edit().ui_frame = frame
+            }
+            M::HeadingStyle(style) if style != self.profile().ui_headings => {
+                self.edit().ui_headings = style
+            }
+            M::ToggleMascot => self.edit().show_mascot = !self.profile().show_mascot,
             M::ToggleBanners => {
                 let enabled = !self.profile().show_banners;
                 self.edit().show_banners = enabled;
@@ -1933,6 +1961,36 @@ mod tests {
     }
 
     #[test]
+    fn appearance_previews_immediately_and_persists_only_on_save() {
+        let (_tmp, paths, mut s) = fixture();
+        s.screen = Screen::Settings;
+        let verify = |s: &Setup| {
+            let t = s.style();
+            assert_eq!(t.preset, UiTheme::MateriaBlue);
+            assert_eq!(t.frame, UiWindowFrame::Minimal);
+            assert_eq!(t.headings, UiHeadingStyle::RetroMono);
+            assert!(!s.profile().show_mascot);
+        };
+        for change in [
+            Message::Theme(UiTheme::MateriaBlue),
+            Message::WindowFrame(UiWindowFrame::Minimal),
+            Message::HeadingStyle(UiHeadingStyle::RetroMono),
+            Message::ToggleMascot,
+        ] {
+            s.saved = true;
+            let _ = s.update(change);
+            assert!(!s.saved && s.allowed(Job::Save));
+        }
+        verify(&s);
+        assert!(!paths.config_file().exists());
+        s.run(Job::Save).unwrap();
+        let mut loaded = Setup::load(&paths).unwrap();
+        verify(&loaded);
+        let _ = loaded.update(Message::Theme(UiTheme::MateriaBlue));
+        assert!(loaded.saved);
+    }
+
+    #[test]
     fn provider_graphics_and_backend_edits_only_persist_on_save() {
         let (_tmp, paths, mut s) = fixture();
         s.screen = Screen::Settings;
@@ -2076,6 +2134,17 @@ mod tests {
         })
         .to_vec();
         states.extend([recovery_home(&s, false), recovery_home(&s, true)]);
+        // Exercise the single frame, wider headings and shorter sidebar at every size.
+        let mut minimal = recovery_home(&s, false);
+        let profile = minimal.edit();
+        profile.ui_theme = UiTheme::MateriaBlue;
+        profile.ui_frame = UiWindowFrame::Minimal;
+        profile.ui_headings = UiHeadingStyle::RetroMono;
+        profile.show_mascot = false;
+        minimal.saved = true;
+        states.push(minimal.clone());
+        minimal.screen = Screen::Settings;
+        states.push(minimal);
         for size in [
             Size::new(960., 640.),
             crate::INITIAL_SIZE,
@@ -2300,9 +2369,10 @@ mod tests {
         let pixels = Size::new(size.width as u32, size.height as u32);
         let bounds = Rectangle::with_size(size);
         let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, 1.0);
-        let theme = crate::theme::classic();
+        let t = s.style();
+        let theme = t.iced_theme();
         let style = iced_renderer::Style {
-            text_color: crate::theme::IVORY,
+            text_color: t.ivory,
         };
         #[cfg(feature = "wgpu")]
         let mut renderer =
@@ -2340,19 +2410,14 @@ mod tests {
         );
         #[cfg(feature = "wgpu")]
         let rgba = match &mut renderer {
-            iced::Renderer::Secondary(tiny) => iced_tiny_skia::window::compositor::screenshot(
-                tiny,
-                &viewport,
-                crate::theme::CANVAS,
-            ),
+            iced::Renderer::Secondary(tiny) => {
+                iced_tiny_skia::window::compositor::screenshot(tiny, &viewport, t.canvas)
+            }
             _ => panic!("expected tiny-skia renderer"),
         };
         #[cfg(not(feature = "wgpu"))]
-        let rgba = iced_tiny_skia::window::compositor::screenshot(
-            &mut renderer,
-            &viewport,
-            crate::theme::CANVAS,
-        );
+        let rgba =
+            iced_tiny_skia::window::compositor::screenshot(&mut renderer, &viewport, t.canvas);
         let mut file = fs::File::create(out_dir.join("home_live_banners.ppm")).unwrap();
         writeln!(file, "P6\n{} {}\n255", pixels.width, pixels.height).unwrap();
         let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
@@ -2401,9 +2466,10 @@ mod tests {
             let pixels = Size::new(size.width as u32, size.height as u32);
             let bounds = Rectangle::with_size(size);
             let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, 1.0);
-            let theme = crate::theme::classic();
+            let t = state.style();
+            let theme = t.iced_theme();
             let style = iced_renderer::Style {
-                text_color: crate::theme::IVORY,
+                text_color: t.ivory,
             };
             #[cfg(feature = "wgpu")]
             let mut renderer =
@@ -2441,19 +2507,14 @@ mod tests {
             );
             #[cfg(feature = "wgpu")]
             let rgba = match &mut renderer {
-                iced::Renderer::Secondary(tiny) => iced_tiny_skia::window::compositor::screenshot(
-                    tiny,
-                    &viewport,
-                    crate::theme::CANVAS,
-                ),
+                iced::Renderer::Secondary(tiny) => {
+                    iced_tiny_skia::window::compositor::screenshot(tiny, &viewport, t.canvas)
+                }
                 _ => panic!("expected tiny-skia renderer"),
             };
             #[cfg(not(feature = "wgpu"))]
-            let rgba = iced_tiny_skia::window::compositor::screenshot(
-                &mut renderer,
-                &viewport,
-                crate::theme::CANVAS,
-            );
+            let rgba =
+                iced_tiny_skia::window::compositor::screenshot(&mut renderer, &viewport, t.canvas);
             let mut file = fs::File::create(out_dir.join(format!("{name}.ppm"))).unwrap();
             writeln!(file, "P6\n{} {}\n255", pixels.width, pixels.height).unwrap();
             let mut rgb = Vec::with_capacity((pixels.width * pixels.height * 3) as usize);
@@ -2578,6 +2639,54 @@ mod tests {
             &recovery_home(&main, false),
             crate::INITIAL_SIZE,
         );
+
+        let mut materia = recovery_home(&main, false);
+        let profile = materia.edit();
+        profile.ui_theme = UiTheme::MateriaBlue;
+        profile.ui_frame = UiWindowFrame::ClassicBevel;
+        profile.ui_headings = UiHeadingStyle::RetroMono;
+        materia.saved = true;
+        render_at(
+            "theme_materia_blue_home_1000x800",
+            &materia,
+            crate::INITIAL_SIZE,
+        );
+
+        for (name, preset, headings) in [
+            (
+                "theme_mako_emerald_home",
+                UiTheme::MakoEmerald,
+                UiHeadingStyle::ModernSans,
+            ),
+            (
+                "theme_royal_crimson_home",
+                UiTheme::RoyalCrimson,
+                UiHeadingStyle::ModernSans,
+            ),
+            (
+                "theme_tavern_umber_home",
+                UiTheme::TavernUmber,
+                UiHeadingStyle::ModernSans,
+            ),
+            (
+                "theme_classic_retro_home",
+                UiTheme::ClassicRetro,
+                UiHeadingStyle::RetroMono,
+            ),
+        ] {
+            let mut state = home_default.clone();
+            let profile = state.edit();
+            profile.ui_theme = preset;
+            profile.ui_frame = UiWindowFrame::ClassicBevel;
+            profile.ui_headings = headings;
+            state.saved = true;
+            render_one(name, &state);
+        }
+
+        materia.screen = Screen::Settings;
+        materia.edit().clarity_enabled = false;
+        materia.saved = true;
+        render_one("theme_settings_appearance", &materia);
 
         // Home (Japanese-only hero + compact English opt-in card).
         let mut home_jp = main.clone();
