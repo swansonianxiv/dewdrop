@@ -100,6 +100,7 @@ struct DependencySummary {
 #[derive(Debug, Serialize)]
 struct GameSummary {
     installed: bool,
+    game_version: Option<String>,
     boot_present: bool,
     launcher_present: bool,
     game_exe_present: bool,
@@ -115,6 +116,7 @@ struct ClaritySummary {
     version_update: Option<String>,
     dragonhook_installed: bool,
     dragonhook_matches_v690: Option<bool>,
+    game_mods_populated: bool,
     language_pack_count: usize,
     language_packs: Vec<LanguagePackSummary>,
     configured_provider: Option<TranslationProviderKind>,
@@ -388,6 +390,7 @@ impl DiagnosticReport {
         };
         let game = GameSummary {
             installed: check.game.is_some(),
+            game_version: check.game.as_ref().and_then(|g| optional(&g.game_version)),
             boot_present: present("Boot/DQXBoot.exe"),
             launcher_present: present("Boot/DQXLauncher.exe"),
             game_exe_present: present("Game/DQXGame.exe"),
@@ -403,6 +406,7 @@ impl DiagnosticReport {
             version_update: optional(&status.version_update),
             dragonhook_installed: hook.is_some(),
             dragonhook_matches_v690: hook.map(|h| h.matches_v690_reference),
+            game_mods_populated: status.game_mods_populated,
             language_pack_count: status.language_packs.len(),
             language_packs: status
                 .language_packs
@@ -534,8 +538,8 @@ pub fn format_text_preview(report: &DiagnosticReport) -> String {
         deps.disk_space
     )
     .unwrap();
-    writeln!(text, "\nDQX installed — {}\n  Boot {} | Launcher {} | Game {} | Config {} | Updater {} | Title {}\nEasy Play data present — {}",
-        game.installed, game.boot_present, game.launcher_present, game.game_exe_present, game.config_present,
+    writeln!(text, "\nDQX installed — {} (version {})\n  Boot {} | Launcher {} | Game {} | Config {} | Updater {} | Title {}\nEasy Play data present — {}",
+        game.installed, value(&game.game_version), game.boot_present, game.launcher_present, game.game_exe_present, game.config_present,
         game.updater_present, game.title_present, game.easy_play_data_present).unwrap();
     let matches = clarity
         .dragonhook_matches_v690
@@ -544,8 +548,8 @@ pub fn format_text_preview(report: &DiagnosticReport) -> String {
         .configured_provider
         .map_or_else(|| "none".into(), |p| format!("{p:?}"));
     writeln!(text, "\nClarity installed — {} (version {})\nDragonHook installed — {} (matches v6.9.0 reference — {})\n\
-        Configured provider — {}\nLanguage packs — {}", clarity.installed, value(&clarity.version_update),
-        clarity.dragonhook_installed, matches, provider, clarity.language_pack_count).unwrap();
+        Game/mods populated — {}\nConfigured provider — {}\nLanguage packs — {}", clarity.installed, value(&clarity.version_update),
+        clarity.dragonhook_installed, matches, clarity.game_mods_populated, provider, clarity.language_pack_count).unwrap();
     for pack in &clarity.language_packs {
         writeln!(
             text,
@@ -949,6 +953,23 @@ mod tests {
         assert!(!partial.game.installed && !partial.game.game_exe_present);
         fs::create_dir_all(game.join("Game")).unwrap();
         fs::write(game.join("Game/DQXGame.exe"), []).unwrap();
+        fs::write(game.join("Game/Game.ver"), "8.1.0").unwrap();
+        fs::create_dir(game.join("Game/mods")).unwrap();
+        fs::write(game.join("Game/mods/test"), []).unwrap();
+        let full = report(prefix);
+        let json = serde_json::to_value(&full).unwrap();
+        assert_eq!(json["game"]["game_version"], "8.1.0");
+        assert_eq!(json["clarity"]["game_mods_populated"], true);
+        let text = format_text_preview(&full);
+        assert!(text.contains("version 8.1.0") && text.contains("Game/mods populated — true"));
+        fs::write(game.join("Game/Game.ver"), "token=SYNTHETIC").unwrap();
+        let redacted = report(prefix);
+        assert!(
+            !format_json_preview(&redacted)
+                .unwrap()
+                .contains("SYNTHETIC")
+        );
+        assert!(!format_text_preview(&redacted).contains("SYNTHETIC"));
         let mut profile = profile(prefix);
         profile.backend = BackendKind::SystemWine;
         profile.wine_path = Some(prefix.join("custom-wine"));

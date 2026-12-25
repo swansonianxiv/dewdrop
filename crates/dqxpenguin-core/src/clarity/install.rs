@@ -1,7 +1,8 @@
 //! Install from a private snapshot, publishing only the audited release layout.
 use std::{
+    collections::HashSet,
     fs::{self, File},
-    io::{self, BufReader, Read, Write},
+    io::{self, BufReader, Cursor, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -9,6 +10,7 @@ use std::{
 use reqwest::{Client, Url, redirect};
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, ResolveFlags, openat2, renameat_with};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
@@ -16,7 +18,7 @@ use crate::{
     CoreError, Result,
     archive::{ArchiveFormat, ArchiveLimits, extract_safely},
     config::TranslationProviderKind,
-    game::detect_dqx_in_prefix,
+    game::{DetectedInstallation, detect_dqx_in_prefix},
     hash::sha256_file,
     lock::PrefixLock,
     paths::{AppPaths, isolated_clarity_dir},
@@ -24,8 +26,9 @@ use crate::{
 };
 
 use super::{
-    ClpkDigestStatus, directory_exists, inspect_clpk, open_regular, provider_info, read_version,
-    regular_exists,
+    ClpkDigestStatus, check_path, directory_exists, english_pack_newer_than_mods, game_directory,
+    inspect_clpk, inspect_game_mods_populated, open_regular, provider_info, read_version,
+    regular_exists, regular_sha256, scan_pack_files,
 };
 
 pub const CLARITY_LATEST_ZIP_URL: &str =
@@ -60,6 +63,22 @@ pub enum EnglishPackStatus {
 pub struct EnglishPackInstallResult {
     pub path: PathBuf,
     pub status: EnglishPackStatus,
+    pub observed_file_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum EnglishPackUpdateStatus {
+    Installed,
+    UpdatedPackOnly,
+    UpdatedAndSynced { extracted_files: usize },
+    AlreadyUpToDate,
+    DeferredMultiplePacks,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EnglishPackUpdateResult {
+    pub path: PathBuf,
+    pub status: EnglishPackUpdateStatus,
     pub observed_file_sha256: Option<String>,
 }
 
@@ -209,6 +228,184 @@ fn publish(stage: &Path, target: &Path) -> Result<bool> {
     Ok(true)
 }
 
+fn lock_pack_directory(prefix_dir: &Path) -> Result<(PrefixLock, PathBuf)> {
+    if !directory_exists(prefix_dir)? {
+        return Err(CoreError::InvalidPath(prefix_dir.into()));
+    }
+    regular_exists(&prefix_dir.join(".dqxpenguin.lock"))?;
+    let lock = PrefixLock::acquire(prefix_dir)?;
+    let install_dir = isolated_clarity_dir(prefix_dir);
+    if !directory_exists(&install_dir)? {
+        return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
+    }
+    let packs = install_dir.join("language-packs");
+    directory_exists(&packs)?;
+    Ok((lock, packs))
+}
+
+fn validated_pack_sha(path: &Path) -> Result<String> {
+    let inspection = inspect_clpk(path)?;
+    if let ClpkDigestStatus::MismatchWithHeader { declared, actual } = inspection.digest_status {
+        return Err(CoreError::DigestMismatch {
+            expected: declared,
+            actual,
+        });
+    }
+    Ok(inspection.observed_file_sha256)
+}
+
+fn publish_pack(part: &Path, packs: &Path, dest: &Path, replace: bool, sha: &str) -> Result<()> {
+    if !directory_exists(packs)? {
+        fs::create_dir(packs)?;
+    }
+    let (mut file, staged) = tempfile::Builder::new()
+        .suffix(".clpk.tmp")
+        .tempfile_in(packs)?
+        .into_parts();
+    io::copy(
+        &mut open_regular(part)?.take(CLARITY_MAX_ZIP_BYTES + 1),
+        &mut file,
+    )?;
+    file.sync_all()?;
+    drop(file);
+    let actual = regular_sha256(&staged)?;
+    if sha != actual {
+        return Err(CoreError::DigestMismatch {
+            expected: sha.into(),
+            actual,
+        });
+    }
+    if replace && regular_exists(dest)? {
+        fs::rename(&staged, dest)?;
+    } else {
+        publish_new(&staged, dest)?;
+    }
+    Ok(())
+}
+
+fn rebuild_game_mods_from_clpk(game: &DetectedInstallation, clpk_path: &Path) -> Result<usize> {
+    let game_dir = game_directory(game)?;
+    let mods_dir = game_dir.join("mods");
+    if !directory_exists(&mods_dir)? {
+        return Err(CoreError::InvalidPath(mods_dir));
+    }
+    // Bind extraction to the exact bytes whose metadata and payload were inspected.
+    let expected = validated_pack_sha(clpk_path)?;
+    let mut bytes = Vec::new();
+    open_regular(clpk_path)?
+        .take(CLARITY_MAX_ZIP_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > CLARITY_MAX_ZIP_BYTES {
+        return Err(CoreError::ArchiveLimitExceeded("CLPK bytes"));
+    }
+    let actual = hex::encode(Sha256::digest(&bytes));
+    if actual != expected {
+        return Err(CoreError::DigestMismatch { expected, actual });
+    }
+    let [b'C', b'L', b'P', b'K', 1, hi, lo, body @ ..] = bytes.as_slice() else {
+        return Err(CoreError::InvalidClpk("invalid CLPK v1 header"));
+    };
+    let len = usize::from(u16::from_be_bytes([*hi, *lo]));
+    if len == 0 || len >= body.len() {
+        return Err(CoreError::InvalidClpk(
+            "empty or truncated metadata or payload",
+        ));
+    }
+    let stage = tempfile::tempdir_in(game_dir)?;
+    let staging_mods = stage.path().join("mods");
+    fs::create_dir(&staging_mods)?;
+    let count = extract_mods(&body[len..], &staging_mods)?;
+    publish_mods(stage, &mods_dir)?;
+    Ok(count)
+}
+
+fn publish_mods(stage: tempfile::TempDir, mods_dir: &Path) -> Result<()> {
+    let backup = stage.path().join("old_mods");
+    if !directory_exists(mods_dir)? {
+        return Err(CoreError::InvalidPath(mods_dir.into()));
+    }
+    fs::rename(mods_dir, &backup)?;
+    if let Err(error) = publish_new(&stage.path().join("mods"), mods_dir) {
+        if let Err(restore_error) = fs::rename(&backup, mods_dir) {
+            // Preserve the backup even if a concurrent writer prevents rollback.
+            let _ = stage.keep();
+            return Err(restore_error.into());
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn extract_mods(payload: &[u8], root: &Path) -> Result<usize> {
+    let mut zip = ZipArchive::new(Cursor::new(payload))?;
+    let mut offset = zip.central_directory_start();
+    let mut seen = HashSet::new();
+    let mut remaining = 512 * 1024 * 1024_u64;
+    let mut extracted = 0;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        // As in archive::extract_zip, raw duplicate names can hide central records.
+        if entry.central_header_start() != offset {
+            return Err(CoreError::InvalidClpk("duplicate ZIP entry"));
+        }
+        let lengths = payload
+            .get(offset as usize + 28..offset as usize + 34)
+            .ok_or(CoreError::InvalidClpk("truncated ZIP header"))?;
+        offset += 46
+            + lengths
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_le_bytes(*b) as u64)
+                .sum::<u64>();
+
+        let name = entry.name().replace('\\', "/");
+        if entry.enclosed_name().is_none()
+            || entry.is_symlink()
+            || name.starts_with('/')
+            || name.contains(':')
+            || name.split('/').any(|part| part == "..")
+        {
+            return Err(CoreError::InvalidClpk("unsafe ZIP entry"));
+        }
+        if entry.is_dir() {
+            continue;
+        }
+        let normalized = name
+            .split('/')
+            .filter(|s| !matches!(*s, "" | "."))
+            .collect::<Vec<_>>()
+            .join("/");
+        let lower = normalized.to_ascii_lowercase();
+        let pack_data = lower == "dqxclarity" || lower.starts_with("dqxclarity/");
+        if normalized.is_empty() || !seen.insert(lower) {
+            return Err(CoreError::InvalidClpk("empty or duplicate ZIP path"));
+        }
+        if seen.len() > 4096 {
+            return Err(CoreError::ArchiveLimitExceeded("CLPK file count"));
+        }
+        let size = entry.size();
+        remaining = remaining
+            .checked_sub(size)
+            .ok_or(CoreError::ArchiveLimitExceeded("CLPK uncompressed bytes"))?;
+        if pack_data {
+            continue;
+        }
+        let out = root.join(normalized);
+        check_path(&out)?;
+        fs::create_dir_all(
+            out.parent()
+                .ok_or_else(|| CoreError::InvalidPath(out.clone()))?,
+        )?;
+        let mut file = File::create_new(&out)?;
+        if io::copy(&mut entry.by_ref().take(size + 1), &mut file)? != size {
+            return Err(CoreError::InvalidClpk("ZIP entry size mismatch"));
+        }
+        extracted += 1;
+    }
+    Ok(extracted)
+}
+
 pub struct ClarityManager {
     paths: AppPaths,
     #[cfg(test)]
@@ -298,24 +495,28 @@ impl ClarityManager {
         &self,
         prefix_dir: &Path,
     ) -> Result<EnglishPackInstallResult> {
-        if !directory_exists(prefix_dir)? {
-            return Err(CoreError::InvalidPath(prefix_dir.into()));
-        }
-        regular_exists(&prefix_dir.join(".dqxpenguin.lock"))?;
-        let _lock = PrefixLock::acquire(prefix_dir)?;
-        let install_dir = isolated_clarity_dir(prefix_dir);
-        if !directory_exists(&install_dir)? {
-            return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
-        }
-        let packs_dir = install_dir.join("language-packs");
+        let (_lock, packs_dir) = lock_pack_directory(prefix_dir)?;
         let dest = packs_dir.join(ENGLISH_PACK_FILE);
-        if directory_exists(&packs_dir)? && regular_exists(&dest)? {
+        if regular_exists(&dest)? {
             return Ok(EnglishPackInstallResult {
                 path: dest,
                 status: EnglishPackStatus::AlreadyPresent,
                 observed_file_sha256: None,
             });
         }
+        let (part, sha) = self.download_english_pack(None).await?;
+        publish_pack(&part, &packs_dir, &dest, false, &sha)?;
+        Ok(EnglishPackInstallResult {
+            path: dest,
+            status: EnglishPackStatus::Installed,
+            observed_file_sha256: Some(sha),
+        })
+    }
+
+    async fn download_english_pack(
+        &self,
+        expected: Option<&str>,
+    ) -> Result<(tempfile::TempPath, String)> {
         let downloads = self.paths.downloads_dir();
         if !directory_exists(&downloads)? {
             fs::create_dir_all(&downloads)?;
@@ -332,31 +533,109 @@ impl ClarityManager {
             .map(|u| (u, Policy::Loopback))
             .unwrap_or((url, policy));
         download(file, url, policy).await?;
-        let inspection = inspect_clpk(&part)?;
-        if let ClpkDigestStatus::MismatchWithHeader { declared, actual } = inspection.digest_status
+        let sha = validated_pack_sha(&part)?;
+        if let Some(expected) = expected
+            && !sha.eq_ignore_ascii_case(expected)
         {
             return Err(CoreError::DigestMismatch {
-                expected: declared,
-                actual,
+                expected: expected.into(),
+                actual: sha,
             });
         }
-        if !directory_exists(&packs_dir)? {
-            fs::create_dir(&packs_dir)?;
+        Ok((part, sha))
+    }
+
+    pub async fn update_english_pack(
+        &self,
+        prefix_dir: &Path,
+        expected_file_sha256: Option<&str>,
+    ) -> Result<EnglishPackUpdateResult> {
+        use EnglishPackUpdateStatus::*;
+        let (_lock, packs_dir) = lock_pack_directory(prefix_dir)?;
+        let dest = packs_dir.join(ENGLISH_PACK_FILE);
+        let exists = regular_exists(&dest)?;
+        let other_packs = scan_pack_files(&packs_dir)?.other_packs;
+        let game = detect_dqx_in_prefix(prefix_dir)?;
+        let hook_installed = match &game {
+            Some(game) => regular_exists(&game_directory(game)?.join("version.dll"))?,
+            None => false,
+        };
+        let populated = inspect_game_mods_populated(game.as_ref())?;
+        if other_packs && exists && populated {
+            return Ok(EnglishPackUpdateResult {
+                path: dest,
+                status: DeferredMultiplePacks,
+                observed_file_sha256: None,
+            });
         }
-        // Stage inside packs_dir so atomic NOREPLACE publication never crosses filesystems.
-        let (mut staged_file, staged_path) = tempfile::Builder::new()
-            .suffix(".clpk.tmp")
-            .tempfile_in(&packs_dir)?
-            .into_parts();
-        io::copy(&mut open_regular(&part)?, &mut staged_file)?;
-        staged_file.sync_all()?;
-        drop(staged_file);
-        publish_new(&staged_path, &dest)?;
-        Ok(EnglishPackInstallResult {
+        let sync_game = game
+            .as_ref()
+            .filter(|_| !other_packs && hook_installed && populated);
+        if exists && let Some(expected) = expected_file_sha256 {
+            let local = regular_sha256(&dest)?;
+            if local.eq_ignore_ascii_case(expected) {
+                let status = if let Some(game) = sync_game
+                    && english_pack_newer_than_mods(&dest, Some(game))?
+                {
+                    UpdatedAndSynced {
+                        extracted_files: rebuild_game_mods_from_clpk(game, &dest)?,
+                    }
+                } else {
+                    AlreadyUpToDate
+                };
+                return Ok(EnglishPackUpdateResult {
+                    path: dest,
+                    status,
+                    observed_file_sha256: Some(local),
+                });
+            }
+        }
+
+        let (part, sha) = self.download_english_pack(expected_file_sha256).await?;
+        // Recheck after the network wait, before replacing any local files.
+        if scan_pack_files(&packs_dir)?.other_packs != other_packs
+            || regular_exists(&dest)? != exists
+        {
+            return Err(CoreError::InvalidLaunch(
+                "Language packs changed during the update. Retry the update.",
+            ));
+        }
+        publish_pack(&part, &packs_dir, &dest, exists, &sha)?;
+        let status = if let Some(game) = sync_game {
+            UpdatedAndSynced {
+                extracted_files: rebuild_game_mods_from_clpk(game, &dest)?,
+            }
+        } else if exists {
+            UpdatedPackOnly
+        } else {
+            Installed
+        };
+        Ok(EnglishPackUpdateResult {
             path: dest,
-            status: EnglishPackStatus::Installed,
-            observed_file_sha256: Some(inspection.observed_file_sha256),
+            status,
+            observed_file_sha256: Some(sha),
         })
+    }
+
+    pub fn sync_english_pack_mods(&self, prefix_dir: &Path) -> Result<usize> {
+        let (_lock, packs_dir) = lock_pack_directory(prefix_dir)?;
+        let dest = packs_dir.join(ENGLISH_PACK_FILE);
+        if !regular_exists(&dest)? || scan_pack_files(&packs_dir)?.other_packs {
+            return Err(CoreError::InvalidLaunch(
+                "Sync requires en.clpk as the only language pack.",
+            ));
+        }
+        let game =
+            detect_dqx_in_prefix(prefix_dir)?.ok_or_else(|| CoreError::BaseGameNotInstalled {
+                prefix: prefix_dir.into(),
+            })?;
+        let dir = game_directory(&game)?;
+        if !regular_exists(&dir.join("version.dll"))? {
+            return Err(CoreError::InvalidLaunch(
+                "Install DragonHook before syncing English mods.",
+            ));
+        }
+        rebuild_game_mods_from_clpk(&game, &dest)
     }
 
     /// Create-only non-secret bootstrap for a missing DQXClarity `user_settings.ini`.
@@ -433,10 +712,11 @@ activelanguagepacks = {active_packs}\n"
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clarity::tests::{assert_untouched, watch_secret};
-    use sha2::{Digest, Sha256};
+    use crate::clarity::{
+        inspect_clarity_status,
+        tests::{assert_untouched, watch_secret},
+    };
     use std::{
-        io::Cursor,
         net::TcpListener,
         os::unix::fs::{PermissionsExt, symlink},
     };
@@ -601,10 +881,15 @@ mod tests {
     }
 
     fn clpk_fixture(sha_mode: &str) -> Vec<u8> {
+        pack_with_files(sha_mode, &["data.txt"])
+    }
+
+    fn pack_with_files(sha_mode: &str, files: &[&str]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        zip.start_file("data.txt", SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(b"english").unwrap();
+        for name in files {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"english").unwrap();
+        }
         let payload = zip.finish().unwrap().into_inner();
         let sha = if sha_mode == "match" {
             hex::encode(Sha256::digest(&payload))
@@ -661,6 +946,290 @@ mod tests {
         assert_eq!(existing.observed_file_sha256, None);
         assert_eq!(fs::read(&dest).unwrap(), good_pack);
         assert_eq!(fs::read_dir(m.paths.downloads_dir()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn failed_publication_restores_previous_mods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mods = tmp.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        fs::write(mods.join("old"), "keep").unwrap();
+        // A missing staged tree forces NOREPLACE to fail after the backup rename.
+        let stage = tempfile::tempdir_in(tmp.path()).unwrap();
+        assert!(publish_mods(stage, &mods).is_err());
+        assert_eq!(fs::read(mods.join("old")).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn sync_rejects_unsafe_and_duplicate_paths_before_replacing_mods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (m, dest, mods) = installed_pack(prefix);
+        for bad in [
+            "../escape",
+            "/absolute",
+            r"..\escape",
+            "C:bad",
+            "common/./FILE",
+            r"COMMON\file",
+            "user_settings.ini",
+        ] {
+            fs::write(&dest, pack_with_files("match", &["common/file", bad])).unwrap();
+            assert!(m.sync_english_pack_mods(prefix).is_err(), "{bad}");
+            assert_eq!(fs::read(mods.join("old")).unwrap(), b"old mod");
+        }
+        fs::write(&dest, clpk_fixture("bad")).unwrap();
+        assert!(matches!(
+            m.sync_english_pack_mods(prefix),
+            Err(CoreError::DigestMismatch { .. })
+        ));
+        assert_eq!(fs::read(mods.join("old")).unwrap(), b"old mod");
+    }
+
+    fn installed_pack(prefix: &Path) -> (ClarityManager, PathBuf, PathBuf) {
+        let mut m = manager(prefix);
+        m.loopback_pack_url = Some("invalid".into());
+        let dir = isolated_clarity_dir(prefix);
+        let packs = dir.join("language-packs");
+        fs::create_dir_all(&packs).unwrap();
+        fs::write(dir.join(EXE), []).unwrap();
+        let dest = packs.join(ENGLISH_PACK_FILE);
+        fs::write(&dest, clpk_fixture("match")).unwrap();
+        let root = crate::paths::default_dqx_dir(prefix);
+        let mods = root.join("Game/mods");
+        fs::create_dir_all(&mods).unwrap();
+        fs::create_dir(root.join("Boot")).unwrap();
+        for name in ["Boot/DQXBoot.exe", "Game/DQXGame.exe", "Game/version.dll"] {
+            fs::write(root.join(name), []).unwrap();
+        }
+        fs::write(mods.join("old"), b"old mod").unwrap();
+        (m, dest, mods)
+    }
+
+    #[tokio::test]
+    async fn pack_update_rebuilds_only_mod_files_and_leaves_secrets_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (mut m, dest, mods) = installed_pack(prefix);
+        let ini = isolated_clarity_dir(prefix).join("user_settings.ini");
+        let cache = prefix.join("drive_c/users/steamuser/AppData/Roaming/dqxclarity/cache");
+        fs::create_dir_all(&cache).unwrap();
+        let cookie = cache.join("session.cookie");
+        fs::write(&ini, "SYNTHETIC").unwrap();
+        fs::write(&cookie, "SYNTHETIC").unwrap();
+        let watchers = [&ini, &cache, &cookie].map(|path| watch_secret(path));
+        let pack = pack_with_files(
+            "match",
+            &[
+                "common/file",
+                r"menu\file",
+                "plugins/test.dll",
+                "dqxclarity/json/dict",
+                "DqxClarity/hidden",
+                "DQXCLARITY",
+            ],
+        );
+        let sha = hex::encode(Sha256::digest(&pack));
+        m.loopback_pack_url = Some(serve("200 OK", pack.clone()));
+        let result = m
+            .update_english_pack(prefix, Some(&sha.to_uppercase()))
+            .await
+            .unwrap();
+        assert_eq!(
+            result.status,
+            EnglishPackUpdateStatus::UpdatedAndSynced { extracted_files: 3 }
+        );
+        assert_eq!(result.observed_file_sha256.as_deref(), Some(sha.as_str()));
+        assert_eq!(fs::read(&dest).unwrap(), pack);
+        for name in ["common/file", "menu/file", "plugins/test.dll"] {
+            assert_eq!(fs::read(mods.join(name)).unwrap(), b"english");
+        }
+        assert_eq!(fs::read_dir(&mods).unwrap().count(), 3);
+        assert!(!mods.join("old").exists());
+        let current = m.update_english_pack(prefix, Some(&sha)).await.unwrap();
+        assert_eq!(current.status, EnglishPackUpdateStatus::AlreadyUpToDate);
+        assert_eq!(current.observed_file_sha256, Some(sha));
+        for watch in &watchers {
+            assert_untouched(watch);
+        }
+    }
+
+    #[tokio::test]
+    async fn pack_update_rejects_both_digest_mismatches_before_publication() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (mut m, dest, mods) = installed_pack(prefix);
+        let old = fs::read(&dest).unwrap();
+        for (pack, expected) in [
+            (clpk_fixture("bad"), None),
+            (clpk_fixture("match"), Some("00".repeat(32))),
+        ] {
+            m.loopback_pack_url = Some(serve("200 OK", pack));
+            assert!(matches!(
+                m.update_english_pack(prefix, expected.as_deref()).await,
+                Err(CoreError::DigestMismatch { .. })
+            ));
+            assert_eq!(fs::read(&dest).unwrap(), old);
+            assert_eq!(fs::read(mods.join("old")).unwrap(), b"old mod");
+        }
+    }
+
+    #[tokio::test]
+    async fn multiple_packs_defer_before_download_even_for_uninspectable_packs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (m, dest, mods) = installed_pack(prefix);
+        let old = fs::read(&dest).unwrap();
+        for name in ["es.clpk", "another.ZIP"] {
+            let extra = dest.with_file_name(name);
+            fs::write(&extra, []).unwrap();
+            assert!(
+                !inspect_clarity_status(prefix)
+                    .unwrap()
+                    .only_english_pack_present
+            );
+            let result = m.update_english_pack(prefix, None).await.unwrap();
+            assert_eq!(
+                result.status,
+                EnglishPackUpdateStatus::DeferredMultiplePacks
+            );
+            assert_eq!(result.observed_file_sha256, None);
+            assert!(m.sync_english_pack_mods(prefix).is_err());
+            assert_eq!(fs::read(&dest).unwrap(), old);
+            assert_eq!(fs::read(mods.join("old")).unwrap(), b"old mod");
+            fs::remove_file(extra).unwrap();
+        }
+        assert!(!m.paths.downloads_dir().exists());
+    }
+
+    #[tokio::test]
+    async fn fresh_pack_without_hook_never_creates_mods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (mut m, dest, mods) = installed_pack(prefix);
+        fs::remove_dir_all(&mods).unwrap();
+        fs::remove_file(mods.with_file_name("version.dll")).unwrap();
+        fs::remove_dir_all(dest.parent().unwrap()).unwrap();
+        for expected in [
+            EnglishPackUpdateStatus::Installed,
+            EnglishPackUpdateStatus::UpdatedPackOnly,
+        ] {
+            let pack = clpk_fixture("match");
+            m.loopback_pack_url = Some(serve("200 OK", pack.clone()));
+            let result = m.update_english_pack(prefix, None).await.unwrap();
+            assert_eq!(result.status, expected);
+            assert_eq!(fs::read(&dest).unwrap(), pack);
+            assert!(m.sync_english_pack_mods(prefix).is_err());
+            assert!(!mods.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_mods_can_be_synced_explicitly_or_with_matching_pack_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (m, dest, mods) = installed_pack(prefix);
+        let sha = regular_sha256(&dest).unwrap().to_uppercase();
+        let time = dest.symlink_metadata().unwrap().modified().unwrap();
+        let stale = File::open(mods.join("old")).unwrap();
+        stale.set_modified(time - Duration::from_secs(2)).unwrap();
+        assert!(
+            !inspect_clarity_status(prefix)
+                .unwrap()
+                .english_pack_newer_than_mods
+        );
+        stale.set_modified(time - Duration::from_secs(3)).unwrap();
+        let status = inspect_clarity_status(prefix).unwrap();
+        assert!(status.only_english_pack_present && status.english_pack_newer_than_mods);
+        assert_eq!(m.sync_english_pack_mods(prefix).unwrap(), 1);
+        assert!(!mods.join("old").exists());
+        assert!(
+            !inspect_clarity_status(prefix)
+                .unwrap()
+                .english_pack_newer_than_mods
+        );
+        File::open(mods.join("data.txt"))
+            .unwrap()
+            .set_modified(time - Duration::from_secs(10))
+            .unwrap();
+        let result = m.update_english_pack(prefix, Some(&sha)).await.unwrap();
+        assert_eq!(
+            result.status,
+            EnglishPackUpdateStatus::UpdatedAndSynced { extracted_files: 1 }
+        );
+        assert!(
+            !inspect_clarity_status(prefix)
+                .unwrap()
+                .english_pack_newer_than_mods
+        );
+    }
+
+    #[test]
+    fn mod_timestamps_ignore_symlinks_and_descendants_beyond_depth_three() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (_, dest, mods) = installed_pack(prefix);
+        let time = dest.symlink_metadata().unwrap().modified().unwrap();
+        let deep = mods.join("a/b/c");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("too-deep"), []).unwrap();
+        let outside = prefix.join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, mods.join("link")).unwrap();
+        let watch = watch_secret(&outside);
+        for name in ["old", "a", "a/b", "a/b/c"] {
+            File::open(mods.join(name))
+                .unwrap()
+                .set_modified(time - Duration::from_secs(5))
+                .unwrap();
+        }
+        assert!(
+            inspect_clarity_status(prefix)
+                .unwrap()
+                .english_pack_newer_than_mods
+        );
+        File::open(deep).unwrap().set_modified(time).unwrap();
+        assert!(
+            !inspect_clarity_status(prefix)
+                .unwrap()
+                .english_pack_newer_than_mods
+        );
+        assert_untouched(&watch);
+    }
+
+    #[tokio::test]
+    async fn update_and_sync_refuse_links_and_busy_prefixes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (m, dest, mods) = installed_pack(prefix);
+        let lock = PrefixLock::acquire(prefix).unwrap();
+        assert!(matches!(
+            m.update_english_pack(prefix, None).await,
+            Err(CoreError::PrefixLocked { .. })
+        ));
+        assert!(matches!(
+            m.sync_english_pack_mods(prefix),
+            Err(CoreError::PrefixLocked { .. })
+        ));
+        drop(lock);
+        let old = fs::read(&dest).unwrap();
+        for path in [&dest, &mods, dest.parent().unwrap()] {
+            let target = prefix.join("outside");
+            fs::rename(path, &target).unwrap();
+            symlink(&target, path).unwrap();
+            let watch = watch_secret(&target);
+            assert!(m.update_english_pack(prefix, None).await.is_err());
+            assert!(m.sync_english_pack_mods(prefix).is_err());
+            assert_untouched(&watch);
+            fs::remove_file(path).unwrap();
+            fs::rename(&target, path).unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), old);
+            assert_eq!(fs::read(mods.join("old")).unwrap(), b"old mod");
+        }
+        fs::hard_link(&dest, prefix.join("duplicate")).unwrap();
+        assert!(m.update_english_pack(prefix, None).await.is_err());
+        assert!(m.sync_english_pack_mods(prefix).is_err());
     }
 
     #[test]

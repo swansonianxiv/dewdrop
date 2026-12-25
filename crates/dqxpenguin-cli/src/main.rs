@@ -178,6 +178,18 @@ enum ClarityAction {
         #[arg(long)]
         json: bool,
     },
+    /// Check GitHub for newer DQXClarity or English language pack releases without modifying files.
+    CheckUpdates {
+        #[arg(long, value_name = "DIR")]
+        prefix: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rebuild Game/mods from the sole installed en.clpk language pack.
+    SyncMods {
+        #[arg(long, value_name = "DIR")]
+        prefix: Option<PathBuf>,
+    },
     /// Inspect the active profile or the specified prefix without modifying it.
     Status {
         #[arg(long, value_name = "DIR")]
@@ -414,6 +426,12 @@ mod tests {
     fn clarity_arguments() {
         for argv in [
             &["providers", "--json"][..],
+            &["check-updates"],
+            &["check-updates", "--prefix", "prefix"],
+            &["check-updates", "--json"],
+            &["check-updates", "--prefix", "prefix", "--json"],
+            &["sync-mods"],
+            &["sync-mods", "--prefix", "prefix"],
             &["status", "--prefix", "prefix", "--json"],
             &["inspect-pack", "pack.clpk", "--json"],
             &[

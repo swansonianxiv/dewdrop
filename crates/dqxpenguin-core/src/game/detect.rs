@@ -1,12 +1,13 @@
 use std::{
     collections::BTreeSet,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
 use serde::Serialize;
 
-use crate::{Result, paths::AppPaths, prefix::detect_easy_play_data};
+use crate::{Result, clarity::open_regular, paths::AppPaths, prefix::detect_easy_play_data};
 
 pub const DQX_WIN_GAME_DIR: &str = r"C:\Program Files (x86)\SquareEnix\DRAGON QUEST X\Game";
 const COMMON_RELATIVE_ROOTS: &[&str] = &[
@@ -26,6 +27,7 @@ pub struct DetectedInstallation {
     pub boot_exe: PathBuf,
     pub launcher_exe: Option<PathBuf>,
     pub game_exe: PathBuf,
+    pub game_version: Option<String>,
     pub config_exe: Option<PathBuf>,
     pub updater_exe: Option<PathBuf>,
     pub title_exe: Option<PathBuf>,
@@ -155,6 +157,19 @@ fn find_child_file(parent: &Path, expected: &str) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
+fn read_game_version(game: &Path) -> Option<String> {
+    let path = find_child_file(game, "Game.ver").ok()??;
+    let file = open_regular(&path).ok()?;
+    if file.metadata().ok()?.len() > 64 {
+        return None;
+    }
+    let mut value = String::new();
+    file.take(64).read_to_string(&mut value).ok()?;
+    let version = value.trim_ascii();
+    ((1..=32).contains(&version.len()) && version.bytes().all(|b| (b' '..=b'~').contains(&b)))
+        .then(|| version.to_owned())
+}
+
 pub fn detect_dqx_at(root_dir: &Path) -> Result<Option<DetectedInstallation>> {
     let root_dir = normalize_path(root_dir);
     if !real_dir(&root_dir)? {
@@ -177,6 +192,7 @@ pub fn detect_dqx_at(root_dir: &Path) -> Result<Option<DetectedInstallation>> {
         boot_exe,
         launcher_exe: find_child_file(&boot, "DQXLauncher.exe")?,
         game_exe,
+        game_version: read_game_version(&game),
         config_exe: find_child_file(&game, "DQXConfig.exe")?,
         updater_exe: find_child_file(&boot, "DQXUpdater.exe")?,
         title_exe: find_child_file(&boot, "DQXTitle.exe")?,
@@ -441,6 +457,38 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, []).unwrap();
         }
+    }
+
+    #[test]
+    fn game_version_is_optional_bounded_and_printable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        install(root);
+        let version = || detect_dqx_at(root).unwrap().unwrap().game_version;
+        assert_eq!(version(), None);
+        let path = root.join("Game/gAmE.VER");
+        fs::write(&path, " 8.1.0a \r\n").unwrap();
+        assert_eq!(version().as_deref(), Some("8.1.0a"));
+        for invalid in [
+            " ",
+            "8\n1",
+            "8\0",
+            "8\x7f",
+            "版",
+            &"1".repeat(33),
+            &format!("8{}", " ".repeat(64)),
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert_eq!(version(), None);
+        }
+        fs::remove_file(&path).unwrap();
+        let target = root.join("version");
+        fs::write(&target, "8.1").unwrap();
+        symlink(&target, &path).unwrap();
+        assert_eq!(version(), None);
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&target, &path).unwrap();
+        assert_eq!(version(), None);
     }
 
     #[test]

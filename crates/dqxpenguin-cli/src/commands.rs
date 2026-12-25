@@ -12,7 +12,8 @@ use dqxpenguin_core::{
     CoreError,
     archive::{ArchiveFormat, ArchiveLimits, SymlinkPolicy, extract_safely, extract_with_policy},
     clarity::{
-        ClarityManager, ClpkInspection, all_translation_providers, inspect_clarity_status,
+        ClarityManager, ClpkInspection, EnglishPackUpdateStatus, all_translation_providers,
+        evaluate_clarity_updates, fetch_latest_clarity_release, inspect_clarity_status,
         inspect_clpk,
     },
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig},
@@ -86,6 +87,59 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        ClarityAction::CheckUpdates { prefix, json } => {
+            let status = inspect_clarity_status(&resolve_prefix(prefix)?)?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let release = rt.block_on(fetch_latest_clarity_release())?;
+            let summary = evaluate_clarity_updates(&status, &release);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                let yes_no = |b| if b { "yes" } else { "no" };
+                let installed_version = if !status.installed {
+                    "not installed"
+                } else {
+                    summary
+                        .installed_clarity_version
+                        .as_deref()
+                        .unwrap_or("unknown")
+                };
+                println!("Installed DQXClarity version: {installed_version}");
+                println!(
+                    "Latest DQXClarity version: {}",
+                    summary.latest_clarity_version
+                );
+                println!(
+                    "DQXClarity update available: {}",
+                    yes_no(summary.clarity_update_available)
+                );
+                match summary.english_pack_updated_at.as_deref() {
+                    Some(updated_at) => println!(
+                        "English pack update available: {} (updated at {updated_at})",
+                        yes_no(summary.english_pack_update_available)
+                    ),
+                    None => println!(
+                        "English pack update available: {}",
+                        yes_no(summary.english_pack_update_available)
+                    ),
+                }
+                println!(
+                    "Only English pack present: {}",
+                    yes_no(status.only_english_pack_present)
+                );
+                println!(
+                    "English pack newer than Game/mods: {}",
+                    yes_no(status.english_pack_newer_than_mods)
+                );
+            }
+        }
+        ClarityAction::SyncMods { prefix } => {
+            let extracted = ClarityManager::new(AppPaths::resolve()?)
+                .sync_english_pack_mods(&resolve_prefix(prefix)?)?;
+            println!("Synced Game/mods from en.clpk ({extracted} files extracted).");
+        }
         ClarityAction::Status { prefix, json } => {
             let status = inspect_clarity_status(&resolve_prefix(prefix)?)?;
             if json {
@@ -106,6 +160,14 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
                     }
                 }
                 println!("Game/mods populated: {}", status.game_mods_populated);
+                println!(
+                    "Only English pack present: {}",
+                    status.only_english_pack_present
+                );
+                println!(
+                    "English pack newer than Game/mods: {}",
+                    status.english_pack_newer_than_mods
+                );
                 for pack in &status.language_packs {
                     print_pack(pack);
                 }
@@ -152,17 +214,41 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
                 result.observed_zip_sha256
             );
             if local_zip.is_none() {
-                let pack = rt.block_on(manager.install_english_pack(&prefix))?;
+                let pack = rt.block_on(manager.update_english_pack(&prefix, None))?;
                 match pack.status {
-                    dqxpenguin_core::clarity::EnglishPackStatus::Installed => {
+                    EnglishPackUpdateStatus::Installed => {
                         println!(
                             "Installed English language pack at {:?} (SHA-256 {})",
                             pack.path,
                             pack.observed_file_sha256.unwrap_or_default()
                         );
                     }
-                    dqxpenguin_core::clarity::EnglishPackStatus::AlreadyPresent => {
-                        println!("English language pack already present at {:?}", pack.path);
+                    EnglishPackUpdateStatus::UpdatedPackOnly => {
+                        println!(
+                            "Updated English language pack at {:?} (SHA-256 {}); Game/mods was not rebuilt.",
+                            pack.path,
+                            pack.observed_file_sha256.unwrap_or_default()
+                        );
+                    }
+                    EnglishPackUpdateStatus::UpdatedAndSynced { extracted_files } => {
+                        println!(
+                            "Updated English language pack at {:?} (SHA-256 {}) and synced Game/mods ({extracted_files} files extracted).",
+                            pack.path,
+                            pack.observed_file_sha256.unwrap_or_default()
+                        );
+                    }
+                    EnglishPackUpdateStatus::AlreadyUpToDate => {
+                        println!(
+                            "English language pack at {:?} is already up to date (SHA-256 {}).",
+                            pack.path,
+                            pack.observed_file_sha256.unwrap_or_default()
+                        );
+                    }
+                    EnglishPackUpdateStatus::DeferredMultiplePacks => {
+                        println!(
+                            "Deferred English language pack update at {:?}: multiple language packs are present. Open DQXClarity to manage pack updates.",
+                            pack.path
+                        );
                     }
                 }
             }
@@ -283,6 +369,9 @@ fn game(action: GameAction) -> Result<(), Box<dyn Error>> {
                 println!("{}", serde_json::to_string_pretty(&found)?);
             } else if let Some(game) = found {
                 println!("DQX: {}", game.root_dir.display());
+                if let Some(ver) = game.game_version {
+                    println!("Version: {ver}");
+                }
                 for exe in [
                     Some(game.boot_exe),
                     game.launcher_exe,

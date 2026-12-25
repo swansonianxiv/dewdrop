@@ -12,7 +12,11 @@ use crate::views::{
 use dqxpenguin_core::{
     CoreError, Result,
     banners::{LoadedBanner, fetch_hiroba_banners, open_banner_url},
-    clarity::{ClarityManager, ClpkInspection, inspect_clpk},
+    clarity::{
+        ClarityManager, ClarityUpdateSummary, ClarityUpstreamRelease, ClpkInspection,
+        EnglishPackUpdateStatus, evaluate_clarity_updates, fetch_latest_clarity_release,
+        inspect_clpk,
+    },
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind},
     diagnostics::{DiagnosticErrorCategory, DiagnosticExportFormat, export_report},
     game::{
@@ -147,6 +151,8 @@ pub enum Job {
     Trial,
     Expansion,
     Clarity,
+    UpdateEnglishPack,
+    SyncEnglishMods,
     Launch(LaunchMode),
     Runtime(usize),
     Rollback,
@@ -177,7 +183,9 @@ impl Job {
             Self::Inspect => "Inspecting language pack…",
             Self::Trial => "Preparing or running the trial installer…",
             Self::Expansion => "Running the expansion installer…",
-            Self::Clarity => "Installing DQXClarity in its own folder…",
+            Self::Clarity => "Installing or updating DQXClarity…",
+            Self::UpdateEnglishPack => "Updating English language pack and Game/mods…",
+            Self::SyncEnglishMods => "Refreshing English menu files in Game/mods…",
         }
     }
 }
@@ -198,6 +206,7 @@ pub enum ProviderFilter {
 pub enum HelpTopic {
     EasyPlay,
     ClaritySafety,
+    PostUpdateRecovery,
     SimultaneousLaunch,
     EnglishMenus,
     LanguagePackPlugins(Option<usize>),
@@ -218,6 +227,14 @@ impl HelpTopic {
                     "Easy Play is Square Enix's quick-start mode that lets you play without creating a Square Enix account. Those characters are saved only inside this folder on your PC, not on Square Enix's servers.",
                     "If you already sign in with a Square Enix account, your characters live safely on Square Enix's servers — local files in this folder are just settings and screenshots.",
                     "To protect an Easy Play character before deleting this folder, launch the game into your Easy Play session and link/register it to a Square Enix account in the launcher or Adventurer's Plaza — or back up Documents/My Games/DRAGON QUEST X inside this folder.",
+                ],
+            ),
+            Self::PostUpdateRecovery => (
+                "After a Dragon Quest X update",
+                &[
+                    "With English enabled, DQXPenguin automatically checks for DQXClarity and English pack updates.",
+                    "Click Update English Pack to download the pack and refresh existing English menus in Game/mods in one step.",
+                    "If Square Enix just patched the game, the community pack may need time to catch up. Click Refresh Status later.",
                 ],
             ),
             Self::ClaritySafety => (
@@ -314,6 +331,8 @@ pub enum Message {
     ToggleHelp(HelpTopic),
     ProviderFilter(ProviderFilter),
     BannersLoaded(Vec<LoadedBanner>),
+    ClarityReleaseChecked(Option<ClarityUpstreamRelease>),
+    DismissPostUpdate,
     BannerPrev,
     BannerNext,
     BannerOpen,
@@ -392,6 +411,10 @@ pub struct Setup {
     pub accept_loss: bool,
     pub armed: bool,
     pub relaunch: bool,
+    pub upstream_clarity: Option<ClarityUpstreamRelease>,
+    pub checking_updates: bool,
+    pub pre_launch_game_version: Option<String>,
+    pub game_just_updated: Option<(String, String)>,
     pub format: DiagnosticExportFormat,
     pub preview: Option<Arc<Preview>>,
     pub pack: Option<Arc<ClpkInspection>>,
@@ -435,6 +458,10 @@ async fn worker<T: Send + 'static>(
         .map_err(safe_error)
 }
 
+async fn fetch_clarity_release_quiet() -> Option<ClarityUpstreamRelease> {
+    fetch_latest_clarity_release().await.ok()
+}
+
 async fn fetch_banners_quiet() -> Vec<LoadedBanner> {
     fetch_hiroba_banners().await.unwrap_or_default()
 }
@@ -472,8 +499,9 @@ impl App {
                     } else {
                         Task::none()
                     };
+                    let updates = setup.check_clarity_updates();
                     *self = Self::Ready(setup);
-                    Task::batch([scan, banners])
+                    Task::batch([scan, banners, updates])
                 }
                 Err(e) => {
                     *self = Self::Failed(e.message());
@@ -548,6 +576,10 @@ impl Setup {
             accept_loss: false,
             armed: false,
             relaunch: false,
+            upstream_clarity: None,
+            checking_updates: false,
+            pre_launch_game_version: None,
+            game_just_updated: None,
             format: DiagnosticExportFormat::Text,
             preview: None,
             pack: None,
@@ -653,6 +685,17 @@ impl Setup {
                     && check.is_some_and(|c| c.engine)
             }
             Job::Clarity => (setup || home) && self.profile().clarity_enabled && self.game(),
+            Job::UpdateEnglishPack => home && self.profile().clarity_enabled && self.ready(true),
+            Job::SyncEnglishMods => {
+                home && self.profile().clarity_enabled
+                    && self.ready(true)
+                    && check.is_some_and(|c| {
+                        let status = &c.report.clarity;
+                        status.only_english_pack_present
+                            && status.dragonhook.as_ref().is_some_and(|h| h.installed)
+                            && status.game_mods_populated
+                    })
+            }
             Job::Launch(mode) => {
                 home && self.ready(matches!(mode, LaunchMode::EnglishClarity { .. }))
             }
@@ -699,6 +742,24 @@ impl Setup {
 
     pub fn can_return_home(&self) -> bool {
         self.saved && self.game() && !self.busy()
+    }
+
+    pub fn clarity_updates(&self) -> Option<ClarityUpdateSummary> {
+        Some(evaluate_clarity_updates(
+            &self.check.as_ref()?.report.clarity,
+            self.upstream_clarity.as_ref()?,
+        ))
+    }
+
+    fn check_clarity_updates(&mut self) -> Task<Message> {
+        self.checking_updates = self.profile().clarity_enabled;
+        if !self.checking_updates {
+            return Task::none();
+        }
+        Task::perform(
+            fetch_clarity_release_quiet(),
+            Message::ClarityReleaseChecked,
+        )
     }
 
     fn scan(&mut self) -> Task<Message> {
@@ -760,6 +821,8 @@ impl Setup {
             self.expansion = None;
             self.pack = None;
             self.relaunch = false;
+            self.pre_launch_game_version = None;
+            self.game_just_updated = None;
         }
     }
 
@@ -807,6 +870,16 @@ impl Setup {
                 self.expanded_help = (self.expanded_help != Some(topic)).then_some(topic);
             }
             M::ProviderFilter(filter) => self.provider_filter = filter,
+            M::ClarityReleaseChecked(release) => {
+                self.checking_updates = false;
+                if release.is_some() {
+                    self.upstream_clarity = release;
+                }
+            }
+            M::DismissPostUpdate => {
+                self.game_just_updated = None;
+                self.relaunch = false;
+            }
             M::BannersLoaded(items) => {
                 self.banners_loading = false;
                 self.banners = items
@@ -864,6 +937,17 @@ impl Setup {
                 self.scanning = false;
                 match result {
                     Ok(check) => {
+                        if let Some(before) = self.pre_launch_game_version.take()
+                            && let Some(after) = check
+                                .report
+                                .game
+                                .as_ref()
+                                .and_then(|g| g.game_version.clone())
+                            && after != before
+                        {
+                            self.game_just_updated = Some((before, after));
+                            self.relaunch = false;
+                        }
                         if self.step == Step::Folder {
                             self.edition = if check.report.game.is_some() {
                                 Edition::Existing
@@ -899,6 +983,12 @@ impl Setup {
                 }
                 if let Job::Launch(mode) = job {
                     self.relaunch = mode == LaunchMode::UpdateOnly;
+                }
+                if matches!(
+                    job,
+                    Job::Launch(_) | Job::Clarity | Job::UpdateEnglishPack | Job::SyncEnglishMods
+                ) {
+                    return Task::batch([self.scan(), self.check_clarity_updates()]);
                 }
                 if !matches!(job, Job::Save | Job::Export) {
                     return self.scan();
@@ -986,6 +1076,10 @@ impl Setup {
                 profile.clarity_enabled = enabled;
                 if !enabled {
                     profile.clarity_autorun = false;
+                    self.checking_updates = false;
+                    self.game_just_updated = None;
+                } else if self.upstream_clarity.is_none() && !self.checking_updates {
+                    return self.check_clarity_updates();
                 }
             }
             M::ToggleBanners => {
@@ -1043,7 +1137,7 @@ impl Setup {
             M::Prime(value) => self.edit().dri_prime = (!value.is_empty()).then_some(value),
             M::Scan => {
                 self.error = None;
-                return self.scan();
+                return Task::batch([self.scan(), self.check_clarity_updates()]);
             }
             M::Browse(kind) => {
                 self.notice = None;
@@ -1060,6 +1154,14 @@ impl Setup {
             }
             M::Start(Job::Inspect | Job::Export) => {}
             M::Start(job) if self.allowed(job) => {
+                if matches!(job, Job::Launch(_)) {
+                    self.pre_launch_game_version = self
+                        .check
+                        .as_ref()
+                        .and_then(|c| c.report.game.as_ref())
+                        .and_then(|g| g.game_version.clone());
+                    self.game_just_updated = None;
+                }
                 let setup = self.clone();
                 self.disarm();
                 self.job = Some(job);
@@ -1191,17 +1293,59 @@ impl Setup {
                 self.config.save_atomic(&self.paths.config_file())?;
                 Ok("Configuration saved.")
             }
-            Job::Clarity => {
+            Job::SyncEnglishMods => {
+                ClarityManager::new(owned_paths(&self.paths)).sync_english_pack_mods(prefix)?;
+                Ok("English menu files refreshed in Game/mods.")
+            }
+            Job::Clarity | Job::UpdateEnglishPack => {
+                use EnglishPackUpdateStatus::*;
+                let expected_pack_sha = self
+                    .upstream_clarity
+                    .as_ref()
+                    .and_then(|r| r.english_pack_sha256.as_deref());
                 let manager = ClarityManager::new(owned_paths(&self.paths));
                 let rt = tokio::runtime::Handle::current();
-                rt.block_on(manager.install_or_update(prefix, None, None))?;
-                rt.block_on(manager.install_english_pack(prefix))?;
+                if job == Job::Clarity {
+                    rt.block_on(manager.install_or_update(prefix, None, None))?;
+                }
+                let pack = rt.block_on(manager.update_english_pack(prefix, expected_pack_sha))?;
+                if job == Job::UpdateEnglishPack {
+                    return Ok(match pack.status {
+                        UpdatedAndSynced { .. } => "English pack updated and Game/mods refreshed.",
+                        AlreadyUpToDate => "English pack is already up to date.",
+                        DeferredMultiplePacks => {
+                            "Multiple language packs detected — open DQXClarity Settings → Language to update packs safely."
+                        }
+                        Installed => {
+                            "English pack installed. Open DQXClarity Settings to enable it."
+                        }
+                        UpdatedPackOnly => {
+                            "English pack updated. Open DQXClarity Settings → Game → Add DragonHook to apply menu files."
+                        }
+                    });
+                }
                 if manager.bootstrap_fresh_settings(prefix, profile.translation_provider)? {
                     Ok(
                         "DQXClarity and English pack installed with pre-configured settings. Click Open DQXClarity Settings → Game → Add DragonHook once.",
                     )
                 } else {
-                    Ok("DQXClarity updated. Your existing DQXClarity settings were preserved.")
+                    Ok(match pack.status {
+                        Installed => {
+                            "DQXClarity and English pack installed. Your existing DQXClarity settings were preserved."
+                        }
+                        UpdatedAndSynced { .. } => {
+                            "DQXClarity and English menu files updated. Your existing DQXClarity settings were preserved."
+                        }
+                        UpdatedPackOnly => {
+                            "DQXClarity and English pack updated. Open DQXClarity Settings → Game → Add DragonHook to apply menu files."
+                        }
+                        AlreadyUpToDate => {
+                            "DQXClarity updated. English pack is already up to date and your existing settings were preserved."
+                        }
+                        DeferredMultiplePacks => {
+                            "DQXClarity updated. Multiple language packs detected — open DQXClarity Settings → Language to update packs safely."
+                        }
+                    })
                 }
             }
             Job::Trial | Job::Expansion => {
@@ -1344,6 +1488,147 @@ mod tests {
             discovered: vec![],
             prefix_exists: profile.prefix_dir.is_dir(),
         })
+    }
+
+    const BEFORE: &str = "8.1.347803.1";
+    const AFTER: &str = "8.1.347803.2";
+
+    fn release(version: &str, pack_hash: &str) -> ClarityUpstreamRelease {
+        ClarityUpstreamRelease {
+            tag_name: format!("v{version}"),
+            normalized_version: version.into(),
+            published_at: None,
+            clarity_zip_sha256: None,
+            english_pack_sha256: Some(pack_hash.repeat(64)),
+            english_pack_updated_at: None,
+        }
+    }
+
+    fn english_check(s: &Setup, version: &str) -> Arc<Check> {
+        use dqxpenguin_core::clarity::{ClpkDigestStatus, DragonHookStatus};
+        let mut check = fake_check(s);
+        let r = &mut Arc::get_mut(&mut check).unwrap().report;
+        r.game.as_mut().unwrap().game_version = Some(version.into());
+        r.ready_for_japanese_play = true;
+        r.ready_for_english_play = true;
+        let status = &mut r.clarity;
+        status.installed = true;
+        status.version_update = Some("6.9.0".into());
+        status.only_english_pack_present = true;
+        status.game_mods_populated = true;
+        status.dragonhook = Some(DragonHookStatus {
+            installed: true,
+            path: "version.dll".into(),
+            observed_sha256: None,
+            matches_v690_reference: true,
+        });
+        status.language_packs = vec![ClpkInspection {
+            path: "en.clpk".into(),
+            format_version: 1,
+            language: Some("English".into()),
+            author: None,
+            built_at: None,
+            download_url: None,
+            file_size: 100,
+            observed_file_sha256: "a".repeat(64),
+            observed_payload_sha256: "b".repeat(64),
+            digest_status: ClpkDigestStatus::MatchesSelfDeclaredHeader,
+            entry_count: 12,
+            executable_entries: vec![],
+            has_executable_plugins: false,
+            warnings: vec![],
+        }];
+        check
+    }
+
+    fn recovery_home(base: &Setup, patched: bool) -> Setup {
+        let mut s = base.clone();
+        s.screen = Screen::Home;
+        s.edit().clarity_enabled = true;
+        s.saved = true;
+        s.expanded_help = None;
+        s.show_guide = false;
+        s.check = Some(english_check(&s, if patched { AFTER } else { BEFORE }));
+        s.upstream_clarity = Some(release("6.9.0", if patched { "a" } else { "c" }));
+        s.game_just_updated = patched.then(|| (BEFORE.into(), AFTER.into()));
+        s
+    }
+
+    #[test]
+    fn release_checks_are_opt_in_and_survive_scans_and_failed_refreshes() {
+        let (_tmp, _, mut s) = fixture();
+        game_files(&s.profile().prefix_dir);
+        assert_eq!(s.check_clarity_updates().units(), 0);
+        assert!(!s.checking_updates);
+        assert!(s.update(Message::Clarity(true)).units() > 0);
+        assert!(s.checking_updates);
+        let _ = s.update(Message::Scan);
+        let _ = s.update(Message::ClarityReleaseChecked(Some(release("6.10.0", "a"))));
+        assert!(s.scanning && !s.checking_updates);
+        let _ = s.update(Message::Scanned(Ok(english_check(&s, BEFORE))));
+        let u = s.clarity_updates().unwrap();
+        assert!(u.clarity_update_available && !u.english_pack_update_available);
+        let _ = s.update(Message::ClarityReleaseChecked(Some(release("6.9.0", "c"))));
+        let _ = s.update(Message::ClarityReleaseChecked(None));
+        let u = s.clarity_updates().unwrap();
+        assert!(!u.clarity_update_available && u.english_pack_update_available);
+        let _ = s.update(Message::Clarity(false));
+        assert_eq!(s.check_clarity_updates().units(), 0);
+    }
+
+    #[test]
+    fn launch_tracks_game_patch_and_relaunch_until_dismissed() {
+        let (_tmp, _, base) = fixture();
+        game_files(&base.profile().prefix_dir);
+        let job = Job::Launch(LaunchMode::UpdateOnly);
+        for after in [AFTER, BEFORE] {
+            let mut s = recovery_home(&base, false);
+            let _ = s.update(Message::Start(job));
+            let _ = s.update(Message::Done(job, Ok("Finished")));
+            assert_eq!(s.pre_launch_game_version.as_deref(), Some(BEFORE));
+            assert!(s.relaunch && s.scanning && s.checking_updates);
+            let _ = s.update(Message::Scanned(Ok(english_check(&s, after))));
+            assert!(s.pre_launch_game_version.is_none());
+            assert_eq!(
+                s.game_just_updated,
+                (after != BEFORE).then(|| (BEFORE.into(), after.into()))
+            );
+            assert_eq!(s.relaunch, after == BEFORE);
+            let _ = s.update(Message::DismissPostUpdate);
+            assert!(!s.relaunch && s.game_just_updated.is_none());
+        }
+    }
+
+    #[test]
+    fn pack_jobs_require_english_home_and_sync_requires_existing_single_pack_menus() {
+        let (_tmp, _, base) = fixture();
+        game_files(&base.profile().prefix_dir);
+        let mut s = recovery_home(&base, false);
+        for job in [Job::UpdateEnglishPack, Job::SyncEnglishMods] {
+            assert!(s.allowed(job));
+            s.screen = Screen::Settings;
+            assert!(!s.allowed(job));
+            s.screen = Screen::Home;
+            s.edit().clarity_enabled = false;
+            assert!(!s.allowed(job));
+            s.edit().clarity_enabled = true;
+            s.scanning = true;
+            assert!(!s.allowed(job));
+            s.scanning = false;
+        }
+        for i in 0..4 {
+            let mut check = english_check(&s, BEFORE);
+            let r = &mut Arc::get_mut(&mut check).unwrap().report;
+            match i {
+                0 => r.clarity.only_english_pack_present = false,
+                1 => r.clarity.dragonhook.as_mut().unwrap().installed = false,
+                2 => r.clarity.game_mods_populated = false,
+                _ => r.ready_for_english_play = false,
+            }
+            s.check = Some(check);
+            assert!(!s.allowed(Job::SyncEnglishMods));
+            assert_eq!(s.allowed(Job::UpdateEnglishPack), i != 3);
+        }
     }
 
     #[test]
@@ -1777,20 +2062,29 @@ mod tests {
         let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, 16.into());
         #[cfg(feature = "wgpu")]
         let renderer = iced::Renderer::Secondary(renderer);
+        let mut states = [
+            Screen::Wizard,
+            Screen::Home,
+            Screen::Settings,
+            Screen::Diagnostics,
+            Screen::Uninstall,
+        ]
+        .map(|screen| {
+            let mut state = s.clone();
+            state.screen = screen;
+            state
+        })
+        .to_vec();
+        states.extend([recovery_home(&s, false), recovery_home(&s, true)]);
         for size in [
             Size::new(960., 640.),
+            crate::INITIAL_SIZE,
             Size::new(1280., 800.),
             Size::new(1600., 900.),
         ] {
-            for screen in [
-                Screen::Wizard,
-                Screen::Home,
-                Screen::Settings,
-                Screen::Diagnostics,
-                Screen::Uninstall,
-            ] {
-                s.screen = screen;
-                let app = App::Ready(Box::new(s.clone()));
+            for state in &states {
+                let screen = state.screen;
+                let app = App::Ready(Box::new(state.clone()));
                 let mut view = app.view();
                 let mut tree = Tree::new(view.as_widget());
                 let layout = view.as_widget_mut().layout(
@@ -1877,6 +2171,12 @@ mod tests {
             let (title, lines) = topic.content();
             assert!(!title.is_empty() && !lines.is_empty());
         }
+        let (title, lines) = HelpTopic::PostUpdateRecovery.content();
+        assert_eq!(title, "After a Dragon Quest X update");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("automatically"));
+        assert!(lines[1].contains("Update English Pack") && lines[1].contains("Game/mods"));
+        assert!(lines[2].contains("Refresh Status"));
         let (title, lines) = HelpTopic::EasyPlay.content();
         let joined = lines.join(" ");
         assert!(title.contains("Easy Play") && joined.contains("link/register"));
@@ -2266,6 +2566,8 @@ mod tests {
             .clarity_enabled = true;
         home_en.expanded_help = Some(HelpTopic::EasyPlay);
         render_one("home_english", &home_en);
+        render_one("home_pack_update_available", &recovery_home(&main, false));
+        render_one("home_post_game_patch", &recovery_home(&main, true));
 
         // Home (Japanese-only hero + compact English opt-in card).
         let mut home_jp = main.clone();

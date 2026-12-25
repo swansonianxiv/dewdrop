@@ -7,7 +7,7 @@ use crate::{
     theme::*,
 };
 use dqxpenguin_core::{
-    clarity::{ClpkDigestStatus, ClpkInspection},
+    clarity::{ClarityUpdateSummary, ClpkDigestStatus, ClpkInspection, ENGLISH_PACK_FILE},
     config::BackendKind,
     session::LaunchMode,
 };
@@ -105,6 +105,7 @@ fn banner_card(s: &Setup) -> Option<Element<'_, Message>> {
 fn pack_summary<'a>(
     pack: &'a ClpkInspection,
     installed_index: Option<usize>,
+    update_available: bool,
     expanded: Option<HelpTopic>,
 ) -> Element<'a, Message> {
     let digest = match pack.digest_status {
@@ -126,6 +127,9 @@ fn pack_summary<'a>(
     ]
     .align_y(Center)
     .spacing(8);
+    if update_available {
+        summary = summary.push(badge("Update available", GOLD));
+    }
     let topic = HelpTopic::LanguagePackPlugins(installed_index);
     if pack.has_executable_plugins {
         summary = summary.push(help_icon(topic, "Contains executable plugins", expanded));
@@ -228,6 +232,14 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Center);
     if let Some(check) = &s.check {
+        if let Some(ver) = check
+            .report
+            .game
+            .as_ref()
+            .and_then(|g| g.game_version.as_deref())
+        {
+            header = header.push(label(format!("DQX {ver}"), 13).color(SUBTLE));
+        }
         let engine_label = match check.report.backend_kind {
             BackendKind::UmuProton => "UMU + Proton",
             BackendKind::SystemWine => "System Wine",
@@ -299,7 +311,127 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             s.expanded_help,
         ));
     }
-    if s.relaunch {
+    let updates = s.clarity_updates();
+    let has_update = english
+        && s.ready(true)
+        && updates
+            .as_ref()
+            .is_some_and(ClarityUpdateSummary::has_any_update);
+    let only_en = s
+        .check
+        .as_ref()
+        .is_some_and(|c| c.report.clarity.only_english_pack_present);
+    let pack_newer = english
+        && menus_ok
+        && s.check
+            .as_ref()
+            .is_some_and(|c| c.report.clarity.english_pack_newer_than_mods);
+    let topic = HelpTopic::PostUpdateRecovery;
+    let recovery_help = || help_icon(topic, "About post-update recovery", s.expanded_help);
+    let settings = || {
+        action(
+            "Open DQXClarity Settings",
+            s.start(Job::Launch(EnglishClarity { autorun: false })),
+            true,
+        )
+    };
+    let patch = s
+        .game_just_updated
+        .as_ref()
+        .map(|(old, new)| format!("Dragon Quest X updated ({old} → {new})"));
+    if let Some(u) = updates.as_ref().filter(|_| has_update) {
+        let (title, detail, button) = if u.clarity_update_available {
+            let (suffix, caption) = if u.english_pack_update_available {
+                (" & English pack", "Update DQXClarity & Pack")
+            } else {
+                ("", "Update DQXClarity")
+            };
+            (
+                format!(
+                    "DQXClarity v{}{suffix} update available",
+                    u.latest_clarity_version
+                ),
+                "Update before playing in English. Your settings will be preserved.",
+                action(caption, s.start(Job::Clarity), true),
+            )
+        } else if only_en {
+            (
+                "English language pack update available".into(),
+                "Update the pack and refresh existing English menus.",
+                action("Update English Pack", s.start(Job::UpdateEnglishPack), true),
+            )
+        } else {
+            (
+                "English language pack update available".into(),
+                "Multiple language packs detected. Update them under Language in DQXClarity.",
+                settings(),
+            )
+        };
+        let mut content = column![].spacing(8);
+        if let Some(patch) = patch {
+            content = content.push(label(patch, 13).color(GOLD));
+        }
+        hero = hero.push(callout(
+            content
+                .push(row![heading(title, 16).width(Fill), recovery_help()].align_y(Center))
+                .push(text(detail).size(13).color(MUTED))
+                .push(button),
+            GOLD,
+        ));
+    } else if let Some(patch) = patch {
+        let detail = if s.checking_updates {
+            "Checking for matching DQXClarity and English pack updates…"
+        } else if english {
+            "DQXClarity and the English pack are on the latest release. If menus look Japanese after a brand-new patch, click Refresh Status later once the community pack updates."
+        } else {
+            "Update finished. Ready to play."
+        };
+        let mut title = row![heading(patch, 16).width(Fill)]
+            .spacing(8)
+            .align_y(Center);
+        if english {
+            title = title.push(recovery_help());
+        }
+        hero = hero.push(callout(
+            column![
+                title.push(chip("Dismiss", false, Some(Message::DismissPostUpdate))),
+                text(detail).size(13).color(MUTED)
+            ]
+            .spacing(8),
+            GOLD,
+        ));
+    }
+    if pack_newer && !has_update {
+        let button = if only_en {
+            action("Refresh English Menus", s.start(Job::SyncEnglishMods), true)
+        } else {
+            settings()
+        };
+        hero = hero.push(callout(
+            column![
+                row![
+                    heading("English pack is newer than unpacked menu files", 16).width(Fill),
+                    recovery_help()
+                ]
+                .align_y(Center),
+                button
+            ]
+            .spacing(8),
+            AMBER,
+        ));
+    }
+    if english
+        && (has_update || s.game_just_updated.is_some() || pack_newer)
+        && s.expanded_help == Some(topic)
+    {
+        hero = hero.push(super::inset_help(
+            "Keeping English menus up to date",
+            topic,
+            s.expanded_help,
+        ));
+    }
+    let relaunch = s.relaunch && !has_update && s.game_just_updated.is_none();
+    if relaunch {
         hero = hero.push(notice_with_help(
             "If DQXBoot just updated itself and closed, click Relaunch Update to finish patching.",
             GOLD,
@@ -307,7 +439,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             s.expanded_help,
         ));
     }
-    let update = if s.relaunch {
+    let update = if relaunch {
         "Relaunch Update"
     } else {
         "Update Game"
@@ -362,7 +494,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         if let Some(pack) = &s.pack {
             inner = inner
                 .push(label("Selected pack (read only)", 14))
-                .push(pack_summary(pack, None, s.expanded_help));
+                .push(pack_summary(pack, None, false, s.expanded_help));
         }
         card(inner)
     } else {
@@ -409,6 +541,21 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                         "Verified",
                         GREEN,
                     ),
+                    Some(h)
+                        if h.installed
+                            && status
+                                .version_update
+                                .as_deref()
+                                .is_some_and(|v| v.trim_start_matches(['v', 'V']) != "6.9.0") =>
+                    {
+                        (
+                            Icon::Check,
+                            GREEN,
+                            "Installed with DQXClarity (different from v6.9.0 baseline).",
+                            "Installed",
+                            GREEN,
+                        )
+                    }
                     Some(h) if h.installed => (
                         Icon::Alert,
                         AMBER,
@@ -432,30 +579,48 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     ),
                 };
 
-            let (menus_icon, menus_tint, menus_detail, menus_badge) = if menus_ok {
-                (
-                    Icon::Check,
-                    GREEN,
-                    "Menu files detected. Check the selected language in DQXClarity.",
-                    "Files found",
-                )
-            } else if !status.installed {
-                (Icon::Info, SUBTLE, "Install DQXClarity first.", "Pending")
-            } else if !hook_ok {
-                (
-                    Icon::Alert,
-                    AMBER,
-                    "DragonHook loads the menu translations when the game starts.",
-                    "Setup needed",
-                )
-            } else {
-                (
-                    Icon::Alert,
-                    AMBER,
-                    "No unpacked menu files detected.",
-                    "Setup needed",
-                )
-            };
+            let (clarity_badge, clarity_tint) =
+                if updates.as_ref().is_some_and(|u| u.clarity_update_available) {
+                    ("Update available", GOLD)
+                } else if status.installed && updates.is_some() {
+                    ("Up to date", GREEN)
+                } else if status.installed {
+                    ("Installed", GREEN)
+                } else {
+                    ("Not installed", AMBER)
+                };
+            let (menus_icon, menus_tint, menus_detail, menus_badge) =
+                if menus_ok && status.english_pack_newer_than_mods {
+                    (
+                        Icon::Alert,
+                        AMBER,
+                        "English pack is newer than Game/mods — refresh to apply updated menus.",
+                        "Refresh needed",
+                    )
+                } else if menus_ok {
+                    (
+                        Icon::Check,
+                        GREEN,
+                        "Menu files detected. Check the selected language in DQXClarity.",
+                        "Files found",
+                    )
+                } else if !status.installed {
+                    (Icon::Info, SUBTLE, "Install DQXClarity first.", "Pending")
+                } else if !hook_ok {
+                    (
+                        Icon::Alert,
+                        AMBER,
+                        "DragonHook loads the menu translations when the game starts.",
+                        "Setup needed",
+                    )
+                } else {
+                    (
+                        Icon::Alert,
+                        AMBER,
+                        "No unpacked menu files detected.",
+                        "Setup needed",
+                    )
+                };
             clarity = clarity
                 .push(status_row(
                     if status.installed {
@@ -470,12 +635,8 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     } else {
                         "Adds English menus and dialogue translation.".into()
                     },
-                    if status.installed {
-                        "Installed"
-                    } else {
-                        "Not installed"
-                    },
-                    if status.installed { GREEN } else { AMBER },
+                    clarity_badge,
+                    clarity_tint,
                 ))
                 .push(subtle_divider())
                 .push(status_row(
@@ -509,7 +670,17 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 ));
             }
             for (index, pack) in status.language_packs.iter().enumerate() {
-                clarity = clarity.push(pack_summary(pack, Some(index), s.expanded_help));
+                clarity = clarity.push(pack_summary(
+                    pack,
+                    Some(index),
+                    pack.path
+                        .file_name()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(ENGLISH_PACK_FILE))
+                        && updates
+                            .as_ref()
+                            .is_some_and(|u| u.english_pack_update_available),
+                    s.expanded_help,
+                ));
             }
             if status
                 .warnings
@@ -573,7 +744,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         if let Some(pack) = &s.pack {
             clarity = clarity
                 .push(label("Selected pack (read only)", 14))
-                .push(pack_summary(pack, None, s.expanded_help));
+                .push(pack_summary(pack, None, false, s.expanded_help));
         }
         card(clarity)
     };

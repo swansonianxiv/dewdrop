@@ -99,6 +99,14 @@ impl UserError {
                 "The program closed with an error.",
                 "Try Update Game, then launch the official Japanese client.",
             ),
+            InvalidLaunch(
+                "Sync requires en.clpk as the only language pack."
+                | "Install DragonHook before syncing English mods.",
+            ) => (
+                "English menus could not be refreshed",
+                "Refreshing menus requires DragonHook and English as the only installed pack.",
+                "Check Game and Language in DQXClarity Settings, then click Refresh Status.",
+            ),
             Spawn { .. } | InvalidLaunch(_) | InvalidSessionTransition { .. } => (
                 "Launch failed",
                 "A required program could not start.",

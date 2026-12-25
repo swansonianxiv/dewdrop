@@ -1,12 +1,14 @@
 //! Isolated Clarity installation, read-only health checks and launch planning.
 pub mod clpk;
 pub mod install;
+pub mod updates;
 
 use std::{
     fs::{self, File},
     io::{self, Read},
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
+    time::Duration,
 };
 
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
@@ -25,7 +27,11 @@ pub use clpk::{ClpkDigestStatus, ClpkInspection, inspect_clpk};
 pub use install::{
     CLARITY_ENGLISH_PACK_URL, CLARITY_LATEST_ZIP_URL, CLARITY_MAX_ZIP_BYTES, ClarityInstallResult,
     ClarityManager, ENGLISH_PACK_FILE, EnglishPackInstallResult, EnglishPackStatus,
-    KNOWN_DRAGONHOOK_V690_SHA256,
+    EnglishPackUpdateResult, EnglishPackUpdateStatus, KNOWN_DRAGONHOOK_V690_SHA256,
+};
+pub use updates::{
+    CLARITY_RELEASES_API_URL, ClarityUpdateSummary, ClarityUpstreamRelease,
+    evaluate_clarity_updates, fetch_latest_clarity_release, parse_clarity_release_json,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -191,6 +197,8 @@ pub struct ClarityStatus {
     pub version_update: Option<String>,
     pub dragonhook: Option<DragonHookStatus>,
     pub game_mods_populated: bool,
+    pub only_english_pack_present: bool,
+    pub english_pack_newer_than_mods: bool,
     pub language_packs: Vec<ClpkInspection>,
     pub warnings: Vec<String>,
 }
@@ -235,7 +243,7 @@ fn regular_exists(path: &Path) -> Result<bool> {
     }
 }
 
-fn open_regular(path: &Path) -> Result<File> {
+pub(crate) fn open_regular(path: &Path) -> Result<File> {
     check_path(path)?;
     if !regular_exists(path)? {
         return Err(CoreError::InvalidPath(path.into()));
@@ -271,24 +279,39 @@ fn read_version(dir: &Path) -> Result<Option<String>> {
     Ok(Some(version.trim().to_owned()))
 }
 
+fn regular_sha256(path: &Path) -> Result<String> {
+    let mut file = open_regular(path)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
+fn game_directory(game: &DetectedInstallation) -> Result<&Path> {
+    let dir = game
+        .game_exe
+        .parent()
+        .ok_or_else(|| CoreError::InvalidPath(game.game_exe.clone()))?;
+    if !directory_exists(dir)? {
+        return Err(CoreError::InvalidPath(dir.into()));
+    }
+    Ok(dir)
+}
+
 fn inspect_hook(game: Option<&DetectedInstallation>) -> Result<Option<DragonHookStatus>> {
     let Some(game) = game else {
         return Ok(None);
     };
-    let path = game.root_dir.join("Game/version.dll");
+    let path = game_directory(game)?.join("version.dll");
     let installed = regular_exists(&path)?;
     let observed_sha256 = if installed {
-        let mut file = open_regular(&path)?;
-        let mut digest = Sha256::new();
-        let mut buffer = [0; 65536];
-        loop {
-            let n = file.read(&mut buffer)?;
-            if n == 0 {
-                break;
-            }
-            digest.update(&buffer[..n]);
-        }
-        Some(hex::encode(digest.finalize()))
+        Some(regular_sha256(&path)?)
     } else {
         None
     };
@@ -304,11 +327,70 @@ fn inspect_game_mods_populated(game: Option<&DetectedInstallation>) -> Result<bo
     let Some(game) = game else {
         return Ok(false);
     };
-    let mods_dir = game.root_dir.join("Game/mods");
+    let mods_dir = game_directory(game)?.join("mods");
     if !directory_exists(&mods_dir)? {
         return Ok(false);
     }
     Ok(fs::read_dir(&mods_dir)?.next().transpose()?.is_some())
+}
+
+#[derive(Default)]
+struct PackFiles {
+    clpk_paths: Vec<PathBuf>,
+    other_packs: bool,
+}
+
+fn scan_pack_files(packs: &Path) -> Result<PackFiles> {
+    let mut files = PackFiles::default();
+    if directory_exists(packs)? {
+        for entry in fs::read_dir(packs)? {
+            let entry = entry?;
+            let path = entry.path();
+            let Some(ext) = path.extension() else {
+                continue;
+            };
+            let clpk = ext.eq_ignore_ascii_case("clpk");
+            if !(clpk || ext.eq_ignore_ascii_case("zip")) || entry.file_type()?.is_dir() {
+                continue;
+            }
+            // Even uninspectable packs must block a single-pack rebuild.
+            files.other_packs |= entry.file_name() != ENGLISH_PACK_FILE;
+            if clpk {
+                files.clpk_paths.push(path);
+            }
+        }
+        files.clpk_paths.sort();
+    }
+    Ok(files)
+}
+
+fn english_pack_newer_than_mods(dest: &Path, game: Option<&DetectedInstallation>) -> Result<bool> {
+    let Some(game) = game else { return Ok(false) };
+    let mods = game_directory(game)?.join("mods");
+    if !directory_exists(&mods)? || !regular_exists(dest)? {
+        return Ok(false);
+    }
+    let pack_time = dest.symlink_metadata()?.modified()?;
+    let mut found = false;
+    for entry in walkdir::WalkDir::new(mods)
+        .follow_root_links(false)
+        .follow_links(false)
+        .min_depth(1)
+        .max_depth(3)
+        .into_iter()
+        .take(2000)
+    {
+        let entry = entry?;
+        if entry.file_type().is_symlink() {
+            continue;
+        }
+        found = true;
+        let modified = entry.metadata()?.modified()?;
+        if pack_time.duration_since(modified).unwrap_or_default() <= Duration::from_secs(2) {
+            return Ok(false);
+        }
+    }
+    Ok(found)
 }
 
 pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
@@ -332,21 +414,18 @@ pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
     }
     let mut language_packs = vec![];
     let packs = install_dir.join("language-packs");
-    if directory_exists(&packs)? {
-        let mut paths = fs::read_dir(packs)?
-            .map(|e| e.map(|entry| entry.path()))
-            .collect::<io::Result<Vec<_>>>()?;
-        paths.sort();
-        for path in paths {
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("clpk"))
-            {
-                match inspect_clpk(&path) {
-                    Ok(pack) => language_packs.push(pack),
-                    Err(e) => warnings.push(format!("Could not inspect {path:?}: {e}")),
-                }
-            }
+    let files = scan_pack_files(&packs)?;
+    let dest = packs.join(ENGLISH_PACK_FILE);
+    let english_present =
+        files.clpk_paths.contains(&dest) && regular_exists(&dest).unwrap_or(false);
+    let only_english_pack_present = english_present && !files.other_packs;
+    let english_pack_newer_than_mods = game_mods_populated
+        && english_present
+        && english_pack_newer_than_mods(&dest, game.as_ref())?;
+    for path in files.clpk_paths {
+        match inspect_clpk(&path) {
+            Ok(pack) => language_packs.push(pack),
+            Err(e) => warnings.push(format!("Could not inspect {path:?}: {e}")),
         }
     }
     Ok(ClarityStatus {
@@ -356,6 +435,8 @@ pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
         version_update,
         dragonhook,
         game_mods_populated,
+        only_english_pack_present,
+        english_pack_newer_than_mods,
         language_packs,
         warnings,
     })
