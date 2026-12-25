@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Dewdrop
+GenericName=Game Launcher
+Comment=Native Linux compatibility launcher for Dragon Quest X Online
+Exec=dewdrop-gui
+Icon=dewdrop
+Terminal=false
+Categories=Game;
+Keywords=Dragon Quest X;DQX;Launcher;Wine;Proton;
+StartupWMClass=dewdrop-gui

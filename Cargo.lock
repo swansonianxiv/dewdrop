@@ -806,6 +806,57 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "dewdrop-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "dewdrop-core",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "dewdrop-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "flate2",
+ "futures-util",
+ "hex",
+ "reqwest",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "walkdir",
+ "xz2",
+ "zip",
+]
+
+[[package]]
+name = "dewdrop-gui"
+version = "0.1.0"
+dependencies = [
+ "dewdrop-core",
+ "iced",
+ "iced_tiny_skia",
+ "rfd",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -895,57 +946,6 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
-
-[[package]]
-name = "dqxpenguin-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "dqxpenguin-core",
- "serde_json",
- "tokio",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "dqxpenguin-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs",
- "flate2",
- "futures-util",
- "hex",
- "reqwest",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "walkdir",
- "xz2",
- "zip",
-]
-
-[[package]]
-name = "dqxpenguin-gui"
-version = "0.1.0"
-dependencies = [
- "dqxpenguin-core",
- "iced",
- "iced_tiny_skia",
- "rfd",
- "tempfile",
- "tokio",
-]
 
 [[package]]
 name = "dtor"

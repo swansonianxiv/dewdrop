@@ -8,7 +8,7 @@ OUT_PATH=${3:?usage: build_appimage.sh <version> <bin_dir> <out_path> [appimaget
 APPIMAGETOOL=${4:-appimagetool}
 RUNTIME_FILE=${5:-}
 
-for bin in dqxpenguin-gui dqxpenguin-cli; do
+for bin in dewdrop-gui dewdrop-cli; do
     if [[ ! -x "$BIN_DIR/$bin" ]]; then
         printf 'missing executable: %s\n' "$BIN_DIR/$bin" >&2
         exit 1
@@ -18,27 +18,27 @@ done
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-APPDIR="$WORK/DQXPenguin.AppDir"
+APPDIR="$WORK/Dewdrop.AppDir"
 mkdir -p \
     "$APPDIR/usr/bin" \
     "$APPDIR/usr/share/applications" \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
     "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
-    "$APPDIR/usr/share/licenses/dqxpenguin"
+    "$APPDIR/usr/share/licenses/dewdrop"
 
-install -m 0755 "$BIN_DIR/dqxpenguin-gui" "$APPDIR/usr/bin/dqxpenguin-gui"
-install -m 0755 "$BIN_DIR/dqxpenguin-cli" "$APPDIR/usr/bin/dqxpenguin-cli"
+install -m 0755 "$BIN_DIR/dewdrop-gui" "$APPDIR/usr/bin/dewdrop-gui"
+install -m 0755 "$BIN_DIR/dewdrop-cli" "$APPDIR/usr/bin/dewdrop-cli"
 install -m 0755 "$ROOT/packaging/appimage/AppRun" "$APPDIR/AppRun"
-install -m 0644 "$ROOT/packaging/dqxpenguin.desktop" "$APPDIR/dqxpenguin.desktop"
-install -m 0644 "$ROOT/packaging/dqxpenguin.desktop" "$APPDIR/usr/share/applications/dqxpenguin.desktop"
-install -m 0644 "$ROOT/assets/icon.svg" "$APPDIR/dqxpenguin.svg"
-install -m 0644 "$ROOT/assets/icon.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/dqxpenguin.svg"
-install -m 0644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/dqxpenguin/LICENSE"
-install -m 0644 "$ROOT/crates/dqxpenguin-gui/assets/fonts/DotGothic16-OFL.txt" "$APPDIR/usr/share/licenses/dqxpenguin/DotGothic16-OFL.txt"
+install -m 0644 "$ROOT/packaging/dewdrop.desktop" "$APPDIR/dewdrop.desktop"
+install -m 0644 "$ROOT/packaging/dewdrop.desktop" "$APPDIR/usr/share/applications/dewdrop.desktop"
+install -m 0644 "$ROOT/assets/icon.svg" "$APPDIR/dewdrop.svg"
+install -m 0644 "$ROOT/assets/icon.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/dewdrop.svg"
+install -m 0644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/dewdrop/LICENSE"
+install -m 0644 "$ROOT/crates/dewdrop-gui/assets/fonts/DotGothic16-OFL.txt" "$APPDIR/usr/share/licenses/dewdrop/DotGothic16-OFL.txt"
 
 if command -v rsvg-convert >/dev/null 2>&1; then
-    rsvg-convert -w 256 -h 256 "$ROOT/assets/icon.svg" -o "$APPDIR/usr/share/icons/hicolor/256x256/apps/dqxpenguin.png"
-    cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/dqxpenguin.png" "$APPDIR/.DirIcon"
+    rsvg-convert -w 256 -h 256 "$ROOT/assets/icon.svg" -o "$APPDIR/usr/share/icons/hicolor/256x256/apps/dewdrop.png"
+    cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/dewdrop.png" "$APPDIR/.DirIcon"
 else
     cp "$ROOT/assets/icon.svg" "$APPDIR/.DirIcon"
 fi

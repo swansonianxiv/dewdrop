@@ -45,20 +45,20 @@ jobs:
       - name: Build release binaries
         run: |
           cargo build --release --locked --workspace
-          ldd target/release/dqxpenguin-gui target/release/dqxpenguin-cli
+          ldd target/release/dewdrop-gui target/release/dewdrop-cli
 
       - name: Assemble release tarball
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          STAGE="dist/dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu"
+          STAGE="dist/dewdrop-${VERSION}-x86_64-unknown-linux-gnu"
           mkdir -p "$STAGE"
-          install -m 0755 target/release/dqxpenguin-gui target/release/dqxpenguin-cli "$STAGE/"
+          install -m 0755 target/release/dewdrop-gui target/release/dewdrop-cli "$STAGE/"
           install -m 0644 LICENSE README.md "$STAGE/"
           install -m 0644 packaging/README.md "$STAGE/INSTALL.md"
-          install -m 0644 packaging/dqxpenguin.desktop "$STAGE/dqxpenguin.desktop"
-          install -m 0644 assets/icon.svg "$STAGE/dqxpenguin.svg"
-          tar -C dist -czf "dist/dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" "dqxpenguin-${VERSION}-x86_64-unknown-linux-gnu"
+          install -m 0644 packaging/dewdrop.desktop "$STAGE/dewdrop.desktop"
+          install -m 0644 assets/icon.svg "$STAGE/dewdrop.svg"
+          tar -C dist -czf "dist/dewdrop-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" "dewdrop-${VERSION}-x86_64-unknown-linux-gnu"
           rm -rf "$STAGE"
 
       - name: Download and verify pinned appimagetool and runtime
@@ -78,7 +78,7 @@ jobs:
           bash packaging/appimage/build_appimage.sh \
             "$VERSION" \
             target/release \
-            "dist/DQXPenguin-${VERSION}-x86_64.AppImage" \
+            "dist/Dewdrop-${VERSION}-x86_64.AppImage" \
             "$RUNNER_TEMP/appimagetool-x86_64.AppImage" \
             "$RUNNER_TEMP/runtime-x86_64"
 
@@ -87,19 +87,19 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           TEST_DIR=$(mktemp -d)
-          APPIMAGE="$PWD/dist/DQXPenguin-${VERSION}-x86_64.AppImage"
-          (cd "$TEST_DIR" && "$APPIMAGE" --appimage-extract >/dev/null && ./squashfs-root/usr/bin/dqxpenguin-cli --version)
+          APPIMAGE="$PWD/dist/Dewdrop-${VERSION}-x86_64.AppImage"
+          (cd "$TEST_DIR" && "$APPIMAGE" --appimage-extract >/dev/null && ./squashfs-root/usr/bin/dewdrop-cli --version)
           rm -rf "$TEST_DIR"
 
       - name: Generate SHA-256 checksums
         run: |
           cd dist
-          sha256sum dqxpenguin-*.tar.gz DQXPenguin-*.AppImage > SHA256SUMS.txt
+          sha256sum dewdrop-*.tar.gz Dewdrop-*.AppImage > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dqxpenguin-linux-x86_64
+          name: dewdrop-linux-x86_64
           path: |
             dist/*.tar.gz
             dist/*.AppImage

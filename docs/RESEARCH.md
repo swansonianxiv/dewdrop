@@ -1,4 +1,4 @@
-# Primary Research Dossier — DQXPenguin
+# Primary Research Dossier — Dewdrop
 
 **Research cutoff:** December 19, 2026  
 **Scope:** Static source audits, official documentation verification, HTTP/ZIP/PE artifact inspection, and English + Japanese community compatibility research.  
@@ -10,10 +10,10 @@
 
 **[CONFIRMED FROM SOURCE]**
 
-- Repository: `/home/smilebomb/.t3/projects/dqxpenguin` at initial commit `312de8b` (`README.md`, `assets/icon.svg` only; clean git tree).
+- Repository: `/home/smilebomb/.t3/projects/dewdrop` at initial commit `312de8b` (`README.md`, `assets/icon.svg` only; clean git tree).
 - **UnverumLinux ("Universal Will Launcher") Audit `[CONFIRMED FROM SOURCE]`:** Inspected `/home/smilebomb/Documents/Projects/UnverumLinux` (HEAD `a048f7f`, tag `v1.2.0`).
   - **Overview:** Native Linux UE4/UE5 mod manager (`unverum-linux`, app ID `app.unverum.linux`) built with Tauri v2 + React 19 + TypeScript + Tailwind v4 + Bun + Rust edition 2021. **No `LICENSE` file** in the repo and no `license` field in `Cargo.toml`/`package.json` (confirm reuse terms with user before copying any code verbatim vs. clean-room reimplementation). AppImage-only CI on `ubuntu-22.04` (`NO_STRIP=true`, `SHA256SUMS.txt`, tag-vs-manifest sync check, draft GitHub Release via `softprops/action-gh-release@v2`).
-  - **Patterns & crates worth carrying forward into M1 `dqxpenguin-core`:**
+  - **Patterns & crates worth carrying forward into M1 `dewdrop-core`:**
     - Crates: `reqwest` (`default-features = false`, `["json", "stream", "rustls-tls"]`), `tokio`, `serde`/`serde_json`, `futures-util`, `walkdir`, `zip` (`default-features = false`), `dirs`, `uuid`, `chrono`, `regex` (plus `sha2` and `oo7`, which UnverumLinux lacks).
     - `src-tauri/src/host_env.rs`: `APPIMAGE_POLLUTED_ENVS` scrubbing + `clean_external_command` restoring `APPIMAGE_ORIG_LD_LIBRARY_PATH` (essential when invoking `umu-run`/`wine`/`xdg-open` from AppImage), zero-spawn `find_in_path` / `find_bundled_or_path`.
     - `src-tauri/src/launcher.rs`: `SpawnSpec` + `ProcessRunner` trait (`OsProcessRunner` / `FakeRunner`) separating pure launch construction from host execution for CI testing; early-exit stderr capture (`last_launch.log`, 4 × 100 ms `try_wait()` poll); `wrap_with_tools` explicit `argv` chaining; `parse_extra_env`; `inspect_game_health` case-conflict & `MetadataExt::dev()` checks.

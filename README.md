@@ -1,8 +1,8 @@
-<img src="assets/icon.svg" width="64" height="64" alt="DQXPenguin icon">
+<img src="assets/icon.svg" width="64" height="64" alt="Dewdrop icon">
 
-# DQXPenguin
+# Dewdrop
 
-Open-source native Linux compatibility launcher for *Dragon Quest X Online* (with optional `dqxclarity` English translation), built in Rust (`edition = "2024"`, `#![forbid(unsafe_code)]`, `iced 0.14`) under **GPL-3.0-or-later**.
+*(Formerly DQXPenguin)* — Open-source native Linux compatibility launcher for *Dragon Quest X Online* (with optional `dqxclarity` English translation), built in Rust (`edition = "2024"`, `#![forbid(unsafe_code)]`, `iced 0.14`) under **GPL-3.0-or-later**.
 
 ## Status
 
@@ -16,27 +16,27 @@ Open-source native Linux compatibility launcher for *Dragon Quest X Online* (wit
 Launch the desktop app:
 
 ```sh
-cargo run -p dqxpenguin-gui
+cargo run -p dewdrop-gui
 ```
 
 Use software rendering if GPU rendering is unavailable:
 
 ```sh
-ICED_BACKEND=tiny-skia cargo run -p dqxpenguin-gui
+ICED_BACKEND=tiny-skia cargo run -p dewdrop-gui
 ```
 
 Read-only CLI checks (safe to run against an existing prefix):
 
 ```sh
-cargo run -p dqxpenguin-cli -- check --prefix "$HOME/.local/share/dqxpenguin-poc/prefixes/umu-default"
-cargo run -p dqxpenguin-cli -- diagnostics preview --prefix "$HOME/.local/share/dqxpenguin-poc/prefixes/umu-default"
+cargo run -p dewdrop-cli -- check --prefix "$HOME/.local/share/dqxpenguin-poc/prefixes/umu-default"
+cargo run -p dewdrop-cli -- diagnostics preview --prefix "$HOME/.local/share/dqxpenguin-poc/prefixes/umu-default"
 ```
 
 ## Safety & Clean-Room Rules
 
-- **No proprietary bundling:** DQXPenguin never bundles or mirrors Square Enix game files/installers, `dqxclarity` code/ZIPs, DragonHook `version.dll`, `.clpk` language packs, or Microsoft `wmp11` CABs.
-- **Zero plaintext credential access:** DQXPenguin never reads, writes, copies, displays, syncs, or exports `dqxclarity`'s `user_settings.ini` or `%APPDATA%/dqxclarity/cache/` cookies.
-- **Isolated `dqxclarity` directory:** Kept inside `drive_c/dqxpenguin-tools/dqxclarity/` so its updater cannot wipe launcher or game files.
+- **No proprietary bundling:** Dewdrop never bundles or mirrors Square Enix game files/installers, `dqxclarity` code/ZIPs, DragonHook `version.dll`, `.clpk` language packs, or Microsoft `wmp11` CABs.
+- **Zero plaintext credential access:** Dewdrop never reads, writes, copies, displays, syncs, or exports `dqxclarity`'s `user_settings.ini` or `%APPDATA%/dqxclarity/cache/` cookies.
+- **Isolated `dqxclarity` directory:** Kept inside `drive_c/dewdrop-tools/dqxclarity/` (with automatic symlink-safe fallback to legacy `drive_c/dqxpenguin-tools/dqxclarity/`) so its updater cannot wipe launcher or game files.
 - **Easy Play data-loss guard:** Unregistered Easy Play (`かんたんプレイ`) characters live inside the prefix `Documents` folder and are permanently lost if deleted.
 
 ## Documentation

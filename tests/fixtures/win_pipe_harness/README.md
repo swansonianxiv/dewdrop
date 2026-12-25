@@ -1,8 +1,8 @@
 # Win32 named pipe and registry probe
 
 [CONFIRMED FROM SOURCE] These GPL-3.0-or-later fixtures use no game files.
-The server stores a per-run DWORD under `HKCU\Software\DQXPenguinTest`
-and sends it through `\\.\pipe\DQXPenguinTest`. The client checks the
+The server stores a per-run DWORD under `HKCU\Software\DewdropTest`
+and sends it through `\\.\pipe\DewdropTest`. The client checks the
 registry value and echoes it. Both processes must exit successfully and
 write completion markers. The driver creates and removes its own temporary
 prefix under `$HOME` and ignores inherited `WINEPREFIX` values.
@@ -57,7 +57,7 @@ umu-default 0` also passed on cachyos-11.0-20261204-slr and GE-Proton11-19.
 [CONFIRMED FROM SOURCE] Run the ignored integration test after building the fixtures.
 
 ```bash
-cargo test --locked -p dqxpenguin-core --test pipe_harness -- --ignored
+cargo test --locked -p dewdrop-core --test pipe_harness -- --ignored
 PIPE_BACKEND=umu PROTONPATH=/usr/share/steam/compatibilitytools.d/proton-cachyos-slr \
-    cargo test --locked -p dqxpenguin-core --test pipe_harness -- --ignored
+    cargo test --locked -p dewdrop-core --test pipe_harness -- --ignored
 ```

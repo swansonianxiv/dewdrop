@@ -1,4 +1,4 @@
-# Technical Feasibility Assessment — DQXPenguin
+# Technical Feasibility Assessment — Dewdrop
 
 **Document status:** Planning baseline (research cutoff: December 19, 2026)  
 **Target application:** Dragon Quest X Online (Windows Japanese client) + optional DQXClarity English translation layer on Linux and Steam Deck  
@@ -17,7 +17,7 @@ Every substantive claim in this repository's planning documents carries one of t
 | `[COMMUNITY-REPORTED]` | Published player report, wiki guide, Reddit/Hiroba post, or community helper trace (not yet reproduced by this project). |
 | `[HYPOTHESIS]` | Engineering judgment, architectural recommendation, or causal inference requiring empirical validation. |
 | `[UNTESTED]` | Behavior, version combination, or configuration that has not been independently verified yet. |
-| `[EXPERIMENTALLY VERIFIED]` | Executed and reproduced by DQXPenguin on controlled hardware/prefixes. **Currently unused — zero tests executed during research/planning phase.** |
+| `[EXPERIMENTALLY VERIFIED]` | Executed and reproduced by Dewdrop on controlled hardware/prefixes. **Currently unused — zero tests executed during research/planning phase.** |
 
 ---
 
@@ -37,7 +37,7 @@ Building a native Linux launcher that delivers an XIVLauncher-like experience fo
    The initial project brief naturally leaned toward `umu-launcher` + `GE-Proton`. However, **[COMMUNITY-REPORTED]** evidence as of December 2026 shows that **plain Wine 11.11 (new WoW64 + host GStreamer)** actually has the *strongest* end-to-end runtime trace (including in-game memory-projector FMVs without WMP11, DXVK, or Steam), whereas **GE-Proton 11** overhauled its media backend to `Quartz → Wine DMO → FFmpeg` (removing bundled GStreamer) and **Proton-CachyOS `11.0-20260703-slr`** retained both GStreamer and FFmpeg. Meanwhile, `umu-launcher` + pinned Proton provides vastly better cross-distro reproducibility and SteamOS readiness. **Decision:** Do not hardcode one runtime before Milestone 0. Benchmark both in M0 and keep a clean two-backend interface (`UmuProtonBackend` + `SystemWineBackend`).
 
 2. **Native DQXClarity port / code-sharing assumption:**  
-   Because `dqxclarity` migrated to C# and Avalonia, it is tempting to assume DQXPenguin should be written in C#/Avalonia to share code or run `dqxclarity` natively on Linux. Source inspection disproves this:
+   Because `dqxclarity` migrated to C# and Avalonia, it is tempting to assume Dewdrop should be written in C#/Avalonia to share code or run `dqxclarity` natively on Linux. Source inspection disproves this:
    - **[CONFIRMED FROM SOURCE]** `dqxclarity` uses Win32 named pipes with Windows SID ACLs (`\\.\pipe\dqxclarity`, `\\.\pipe\dqxclarity_web`), cross-bitness `x64 → x86` WOW64 `CreateRemoteThread` + `WriteProcessMemory` DLL injection (`PacketWarden.dll`, `LocaleHook.dll`), a closed-source prebuilt x86 `version.dll` proxy (DragonHook), registry checks, and Windows `HWND`/mutex calls.
    - **[CONFIRMED FROM DOCS]** Native Linux .NET `NamedPipeServerStream` uses Unix-domain sockets, so matching pipe names do **not** interoperate with Win32 pipes inside Wine/Proton.
    - **[CONFIRMED FROM SOURCE]** `dqxclarity` is licensed under the non-OSI **DON'T BE A DICK PUBLIC LICENSE v1.2** (explicitly forbidding redistribution intended to profit, including donations), and its 17 sibling repositories carry **no repository-wide license**. Code reuse is legally messy; invoking upstream releases externally is far cleaner.
@@ -82,7 +82,7 @@ Building a native Linux launcher that delivers an XIVLauncher-like experience fo
 2. **Unverified December 2026 runtime × DQXClarity `v6.9.0` matrix** — `v6.9.0` (Dec 15, 2026), `english.clpk` (Dec 19, 2026), `GE-Proton11-19` (Dec 14, 2026), and `Proton-CachyOS 11.0-20261204-slr` (Dec 16, 2026) have **not** been tested together yet. Community proof points lag behind by months (`5.25.0` on `GE-Proton10-34`, plain DQX on `Wine 11.11` / `Proton-CachyOS 20260703`).
 3. **Square Enix game updates & DQXClarity weekly churn** — `dqxclarity` ships frequent releases (`v6.6.0`→`v6.9.0` in 16 days!) and `english.clpk` updates independently of git tags. Tightly coupling launcher internals to Clarity's UI, INI keys, or memory hooks would cause perpetual breakage.
 4. **Multi-window Gamescope / Steam Deck Gaming Mode UX** — Running `DQXClarity` + `DQXBoot` + `DQXLauncher` + `DQXConfig` + `DQXTitle` + `DQXGame` inside Gamescope creates focus, OSK, and `xalia` conflict hazards.
-5. **Licensing, ToS, and supply-chain integrity** — DBAD v1.2, 17 unlicensed sibling repos, closed-source `version.dll`, executable `.clpk` plugins (`textscroll.dll` imports Winsock!), unsigned upstream downloads, and Square Enix's Art. 2/5 restrictions mean DQXPenguin must stay strictly clean-room and non-redistributing.
+5. **Licensing, ToS, and supply-chain integrity** — DBAD v1.2, 17 unlicensed sibling repos, closed-source `version.dll`, executable `.clpk` plugins (`textscroll.dll` imports Winsock!), unsigned upstream downloads, and Square Enix's Art. 2/5 restrictions mean Dewdrop must stay strictly clean-room and non-redistributing.
 6. **Plaintext credentials & destructive upstream updaters** — `dqxclarity`'s `user_settings.ini` stores Square Enix usernames, passwords, and API keys in plaintext; `UpdateService` deletes non-preserved files in its directory; `RebuildGameModsFromActive` wipes `Game/mods`.
 7. **Easy Play permanent data-loss risk** — Unregistered Easy Play trial characters live inside the prefix's `Documents/My Games/DRAGON QUEST X` and are permanently lost if a prefix reset wipes them.
 
@@ -90,7 +90,7 @@ Building a native Linux launcher that delivers an XIVLauncher-like experience fo
 
 ## Milestone 0 Go / No-Go Gates
 
-Before writing **any** DQXPenguin GUI code, the CLI/script Proof of Concept (Milestone 0) must objectively verify:
+Before writing **any** Dewdrop GUI code, the CLI/script Proof of Concept (Milestone 0) must objectively verify:
 
 - [ ] **Gate 1 (Base DQX):** From a clean isolated prefix, install `DQXInstaller_ft.zip`, complete `DQXBoot.exe` patching, pass login + opening movie with audio, enter a playable 3D zone, move the character, and play an in-game memory-projector movie (if accessible on trial) without crashing.
 - [ ] **Gate 2 (DQXClarity static + live):** On the same prefix/session, launch latest `dqxclarity.exe` via `SimultaneousLaunch` with `WINEDLLOVERRIDES="version=n,b"`, confirm English menus (DragonHook), hand-translated story text, **and** live server-side NPC translation (PacketWarden) over both a free API and local Linux Ollama (`http://127.0.0.1:11434`).

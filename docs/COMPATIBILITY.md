@@ -1,4 +1,4 @@
-# Compatibility Matrix & Runtime Specification — DQXPenguin
+# Compatibility Matrix & Runtime Specification — Dewdrop
 
 **Research cutoff:** December 19, 2026  
 **Experimental status:** **Base DQX Stages S1–S4 `[EXPERIMENTALLY VERIFIED]` PASS on 2026-12-19** using `umu-run 1.4.3` + `steamrt4` + `cachyos-11.0-20261204-slr` on CachyOS RX 9070 XT (minimal flags only — no `wmp11`, no `winetricks`, no media overrides, no host `ja_JP.UTF-8`; all 8 patched Version 8.1 executables confirmed PE32 `i386`; see [`docs/poc-results/M0a-base-dqx.md`](poc-results/M0a-base-dqx.md)). Translation/DQXClarity (S5–S8) and alternate runtimes remain `[UNTESTED]`.
@@ -7,7 +7,7 @@
 
 ## 1. Compatibility Runtime Comparison Matrix
 
-Evaluates all candidate compatibility runtimes across the 10 required engineering dimensions. Ratings reflect architectural suitability for DQXPenguin (`[HYPOTHESIS]` grounded in `[CONFIRMED FROM SOURCE]` and `[COMMUNITY-REPORTED]` evidence).
+Evaluates all candidate compatibility runtimes across the 10 required engineering dimensions. Ratings reflect architectural suitability for Dewdrop (`[HYPOTHESIS]` grounded in `[CONFIRMED FROM SOURCE]` and `[COMMUNITY-REPORTED]` evidence).
 
 | Runtime | Reliability (DQX) | Compatibility Evidence | Distro / System Requirements | Dependency Management | Version Pinning | Reproducibility | Maintainability (Solo) | Steam Deck Suitability | Steam Independence | Long-Term Support |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -63,7 +63,7 @@ Final default promotion (Wine 11.11 vs. `Proton-CachyOS 11.0-20260703-slr` vs. `
 
 ## 4. Environment Variable & DLL Override Audit
 
-| Variable / Override | Status | Actual Effect | DQXPenguin Default Policy |
+| Variable / Override | Status | Actual Effect | Dewdrop Default Policy |
 |---|---|---|---|
 | `PROTON_USE_WOW64=1` | **Verified essential** | Selects new WoW64 in Proton 10 (`bin-wow64`) / Proton 11 (`WINEARCH=wow64`) `[CONFIRMED FROM SOURCE]` | **Always ON** for Proton 10/11 |
 | `LANG=ja_JP.UTF-8` (+ `LC_ALL`) | **Verified useful** | Prevents CP932/Shift-JIS `????` mojibake (requires generated host/SLR locale!) `[CONFIRMED FROM DOCS]` | **ON** when locale exists; warn if missing |
@@ -97,7 +97,7 @@ Final default promotion (Wine 11.11 vs. `Proton-CachyOS 11.0-20260703-slr` vs. `
 | **DirectLogin mode** | Enables `LocaleHook.dll` (Ctrl+V paste + CP932 hooks) `[CONFIRMED FROM SOURCE]` | **Opt-in only**: persists plaintext passwords + cookies in `user_settings.ini` and `%APPDATA%/dqxclarity/cache/` |
 | **Runtime switch cache** | `.NET 9` single-file extracts to `pfx/drive_c/users/steamuser/AppData/Local/Temp/.net/`; DXVK caches in `AppData/Local/dxvk/` | Clear **Clarity-specific** / DXVK caches only on runtime switch (do not blindly nuke unrelated `.net` apps if shared) |
 | **Ollama integration** | `POST http://localhost:11434/api/generate` (120 s timeout) `[CONFIRMED FROM SOURCE]` | Recommend `http://127.0.0.1:11434` inside Wine/Proton; host Ollama must remain reachable on shared network namespace; **note:** web pipe timeout is 6 s |
-| **Update isolation** | Clarity's `UpdateService` deletes non-preserved files in its directory `[CONFIRMED FROM SOURCE]` | Keep `dqxclarity/` strictly separate from DQXPenguin's install/data directories |
+| **Update isolation** | Clarity's `UpdateService` deletes non-preserved files in its directory `[CONFIRMED FROM SOURCE]` | Keep `dqxclarity/` strictly separate from Dewdrop's install/data directories |
 | **Plugin safety** | `english.clpk` ships `textfix.dll` + `textscroll.dll` (Winsock imports) `[CONFIRMED FROM SOURCE]` | Treat `.clpk` packs as executable code; verify hashes when available |
 
 ---

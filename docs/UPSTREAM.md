@@ -1,4 +1,4 @@
-# Upstream Ecosystem, Licensing Ledger & Contribution Strategy — DQXPenguin
+# Upstream Ecosystem, Licensing Ledger & Contribution Strategy — Dewdrop
 
 **Document status:** Planning baseline (December 19, 2026)  
 **Disclaimer:** This ledger summarizes engineering licensing observations, **not legal advice**. Obtain qualified legal review before redistributing third-party assets or enabling project monetization/donations.
@@ -7,7 +7,7 @@
 
 ## 1. Upstream Dependency & Reference Ledger
 
-| Project / Artifact | Latest Snapshot Checked | License | Redistribution / Usage Policy for DQXPenguin |
+| Project / Artifact | Latest Snapshot Checked | License | Redistribution / Usage Policy for Dewdrop |
 |---|---|---|---|
 | **Dragon Quest X Online** (Square Enix) | V8.1.2 (2026-11-25) · Trial `DQXInstaller_ft.zip` (2025-08-21) | Proprietary (Square Enix Software License & User Agreement) | **NEVER mirror or bundle.** Download trial directly from `download.dqx.jp` at user request; user supplies paid expansion installers. |
 | [`dqxclarity`](https://github.com/dqx-translation-project/dqxclarity) | `v6.9.0` (`618c48bd...`, 2026-12-15) | **DBAD Public License v1.2** (Dec 2023; GitHub `NOASSERTION`) — non-OSI, forbids copying+renaming & redistribution for profit incl. donations | **DO NOT fork, copy code, or bundle.** Download official release ZIP at user's explicit action into isolated directory. |
@@ -24,7 +24,7 @@
 | [`Wine` / `Wine-Staging`](https://github.com/wine-mirror/wine) | `11.11` (`f6c044e1...` / `4d000a90...`) | LGPL-2.1-or-later + exceptions | Invoke host/user-installed Wine in `SystemWineBackend`. |
 | [`Winetricks`](https://github.com/Winetricks/winetricks) | `f3890f67...` | LGPL-2.1-or-later | **Note:** License covers script only — **NOT** retrieved Microsoft CABs (`wmp11`)! Omit `wmp11` by default. |
 | [`XIVLauncher.Core`](https://github.com/goatcorp/XIVLauncher.Core) | `1.4.0` (`06c32980...`, 2026-04-08) | GPL-3.0 | Architectural reference only (no code copied). |
-| [`XLM`](https://github.com/Blooym/xlm) | `v0.4.0` (`242ce078...`) | **AGPL-3.0** | Reference only — **do not copy code** into DQXPenguin unless choosing AGPL. |
+| [`XLM`](https://github.com/Blooym/xlm) | `v0.4.0` (`242ce078...`) | **AGPL-3.0** | Reference only — **do not copy code** into Dewdrop unless choosing AGPL. |
 | [`Bottles`](https://github.com/flathub/com.usebottles.bottles) / [`Heroic`](https://github.com/flathub/com.heroicgameslauncher.hgl) / [`Lutris`](https://github.com/flathub/net.lutris.Lutris) | Flathub manifests (Dec 2026) | GPL-3.0 | Reference for Flatpak UMU bundling & `shortcuts.vdf` (note Lutris vendors MIT-licensed `ValvePython VDF 3.2`). |
 | [`AberrantWolf/dqx-proton-helper`](https://github.com/AberrantWolf/dqx-proton-helper) | `6ace0e35...` (2026-11-07) | Unlicense | Primary Wine 11.11 research reference. |
 | [`ethene.wiki`](https://ethene.wiki/wiki/Linux_Installation?oldid=22248) | rev `22248` (2026-11-26) | CC BY-SA 4.0 | Community doc reference & contribution target. |
@@ -34,7 +34,7 @@
 
 ## 2. Clean-Room Distribution Rules
 
-| Category | DQXPenguin MAY Distribute | DQXPenguin MUST Fetch from Official Upstream | DQXPenguin MUST NEVER Bundle / Mirror / Bypass |
+| Category | Dewdrop MAY Distribute | Dewdrop MUST Fetch from Official Upstream | Dewdrop MUST NEVER Bundle / Mirror / Bypass |
 |---|---|---|---|
 | Own Rust/CLI/GUI code + docs + icons | Yes (under `GPL-3.0-or-later`) | — | — |
 | `DotGothic16-Regular.ttf` + `DotGothic16-OFL.txt` | Yes, unmodified with `SIL OFL-1.1` license text (never sold standalone) | — | Modified copies under the same name or standalone resale |
@@ -53,7 +53,7 @@ Execute opportunistically after Milestone 0 produces reproducible evidence (resp
 
 1. **`Open-Wine-Components/umu-database` + `umu-protonfixes`** *(High value, low friction):*
    - Register an official **Dragon Quest X Online** entry (currently 0 entries in `umu-database`!).
-   - Once M0 proves a minimal runtime fix set, submit a tiny verified protonfix (e.g., `PROTON_USE_WOW64=1`, `ja_JP.UTF-8` check) so **all** Linux launchers (Heroic, Lutris, Bottles, DQXPenguin) benefit.
+   - Once M0 proves a minimal runtime fix set, submit a tiny verified protonfix (e.g., `PROTON_USE_WOW64=1`, `ja_JP.UTF-8` check) so **all** Linux launchers (Heroic, Lutris, Bottles, Dewdrop) benefit.
 2. **`Open-Wine-Components/umu-launcher`** *(Targeted bug report / test data):*
    - Add our benign 2-process container re-entry reproduction notes to [`#746`](https://github.com/Open-Wine-Components/umu-launcher/issues/746) if confirmed.
 3. **`dqx-translation-project/dqxclarity`** *(Respect non-Linux support policy — keep PRs strictly small, cross-platform beneficial, and opt-in):*

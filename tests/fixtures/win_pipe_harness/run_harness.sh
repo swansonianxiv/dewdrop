@@ -21,7 +21,7 @@ case "$backend" in
     *) exit 2 ;;
 esac
 # Use a unique directory visible inside pressure-vessel, never a caller's prefix.
-work=$(mktemp -d "$HOME/.dqxpenguin-pipe.XXXXXXXX")
+work=$(mktemp -d "$HOME/.dewdrop-pipe.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 export WINEPREFIX="$work/prefix"
 mkdir "$WINEPREFIX"

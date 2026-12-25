@@ -14,8 +14,8 @@ static void mark(const char *suffix) {
     CloseHandle(file);
 }
 
-#define KEY "Software\\DQXPenguinTest"
-#define PIPE "\\\\.\\pipe\\DQXPenguinTest"
+#define KEY "Software\\DewdropTest"
+#define PIPE "\\\\.\\pipe\\DewdropTest"
 
 static DWORD WINAPI deadline(void *unused) {
     (void)unused;

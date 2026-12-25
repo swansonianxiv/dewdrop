@@ -1,4 +1,4 @@
-# Testing & Validation Strategy — DQXPenguin
+# Testing & Validation Strategy — Dewdrop
 
 **Document status:** Planning baseline (December 19, 2026)  
 **Current test execution count:** **Host check (`T-001`) and base DQX Stages S1–S4 (`T-002`) `[EXPERIMENTALLY VERIFIED]` PASS on 2026-12-19** using `umu-run 1.4.3` + `cachyos-11.0-20261204-slr` (CachyOS `x86_64`, AMD RX 9070 XT dGPU, US trial account, no VPN — see [`docs/poc-results/M0a-base-dqx.md`](poc-results/M0a-base-dqx.md)). **M1 (`c8d725f`) and M2 (`T-010` `9a8dbbc`, `T-011` `d09fa93`, `T-012` `986b44c`, `T-013` `11b5a22`/`eb1f70e`/`aa551d4`, `PrefixLock` fix `73033de`) `[EXPERIMENTALLY VERIFIED]` headless & packaging** (`117 passed, 0 failed, 1 ignored` across 5× stress runs, 21/21 GUI & software-only `tiny-skia`, 9.4M tarball & 9.6M AppImage non-FUSE extract/CLI verified). Live GUI walkthrough, `<250 ms` startup timing, FUSE AppImage GUI exec, Ubuntu VM, real Steam Deck, Stages **S5–S8** (`T-003`), S9–S10, and alternate runtimes remain `[UNTESTED]`.
@@ -52,7 +52,7 @@ Benchmark these exact candidates across Stages S1–S10 (record WineD3D vs. DXVK
 
 Runs in GitHub Actions without Square Enix files, DQXClarity binaries, or accounts:
 
-1. **Unit tests (`dqxpenguin-core`):**
+1. **Unit tests (`dewdrop-core`):**
    - XDG path resolution & Windows↔Unix path mapping (including case-insensitive lookup & spaces in usernames).
    - Archive safety: reject zip-slip `../`, absolute paths, hard/symlink escapes, and oversized extraction bombs.
    - SHA-256 / SHA-512 verification against good, corrupted, and mismatched-size payloads.
@@ -95,11 +95,11 @@ Runs in GitHub Actions without Square Enix files, DQXClarity binaries, or accoun
 Run from repository root after **T-012** lands (test against a copy or read-only inspection first; never delete `$HOME/.local/share/dqxpenguin-poc/prefixes/umu-default` unless you intend to lose unregistered Easy Play saves):
 
 1. **Launch GUI (GPU & software fallback):**
-   - `cargo run -p dqxpenguin-gui` — confirm window opens smoothly at `1280×800`, resizes cleanly down to `960×640`, and crisp Astoltia Dusk styling renders.
-   - `ICED_BACKEND=tiny-skia cargo run -p dqxpenguin-gui` — confirm software fallback renders cleanly.
+   - `cargo run -p dewdrop-gui` — confirm window opens smoothly at `1280×800`, resizes cleanly down to `960×640`, and crisp Astoltia Dusk styling renders.
+   - `ICED_BACKEND=tiny-skia cargo run -p dewdrop-gui` — confirm software fallback renders cleanly.
 2. **First-Run Wizard:** Step through **Game Folder → Game Edition → Optional English Translation → System Check → Install & Setup**. Point at the existing M0a prefix read-only first, verify free space + Easy Play warning badge + all 11 providers + 3-tab **"What to Click"** guide (red warning on `一括アンインストール`).
 3. **Home View:** Confirm readiness badges, **Play in Japanese**, **Update Game** (relaunch banner), **Config Tool**, read-only **Inspect `.clpk` Pack…**, and collapsible **What to Click** guide.
 4. **Settings & Advanced:** Toggle Gamescope / GPU filter (`9070`), expand Advanced drawer, confirm backend toggle, pinned runtime catalog, `PROTON_USE_XALIA=0`, `PROTON_LOG=1`, `PROTON_USE_WINED3D=1`, and prefix metadata snapshot creation (safe).
 5. **Diagnostics:** Click **Generate / Refresh Preview**, check Text/JSON previews contain **zero** `$USER`, `$HOME`, or prefix paths, and test **Save Report…** to a temp path.
 6. **Uninstall Guard:** Open **Uninstall** while pointing at the M0a prefix — confirm it refuses to delete an unmanaged external folder and clearly warns about Easy Play data loss.
-7. **Optional deferred `T-003`:** Test DQXClarity install into `drive_c/dqxpenguin-tools/dqxclarity/` and **Play in English** (`SimultaneousLaunch`), verifying English menus + story + live NPC translation.
+7. **Optional deferred `T-003`:** Test DQXClarity install into `drive_c/dewdrop-tools/dqxclarity/` and **Play in English** (`SimultaneousLaunch`), verifying English menus + story + live NPC translation.

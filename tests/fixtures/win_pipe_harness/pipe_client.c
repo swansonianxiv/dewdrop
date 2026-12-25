@@ -15,13 +15,13 @@ static void mark(const char *suffix) {
 }
 
 int main(void) {
-    HANDLE pipe = CreateFileA("\\\\.\\pipe\\DQXPenguinTest", GENERIC_READ | GENERIC_WRITE,
+    HANDLE pipe = CreateFileA("\\\\.\\pipe\\DewdropTest", GENERIC_READ | GENERIC_WRITE,
                               0, NULL, OPEN_EXISTING, 0, NULL);
     if (pipe == INVALID_HANDLE_VALUE)
         return 1;
     DWORD token, bytes, value, size = sizeof(value);
     BOOL ok = ReadFile(pipe, &token, sizeof(token), &bytes, NULL) && bytes == sizeof(token)
-        && RegGetValueA(HKEY_CURRENT_USER, "Software\\DQXPenguinTest", "Token",
+        && RegGetValueA(HKEY_CURRENT_USER, "Software\\DewdropTest", "Token",
                         RRF_RT_REG_DWORD, NULL, &value, &size) == ERROR_SUCCESS
         && size == sizeof(value) && value == token
         && WriteFile(pipe, &value, sizeof(value), &bytes, NULL) && bytes == sizeof(value);
