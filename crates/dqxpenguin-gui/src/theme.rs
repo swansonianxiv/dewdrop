@@ -13,6 +13,10 @@ use iced::{
     },
 };
 
+pub const DOTGOTHIC16_NAME: &str = "DotGothic16";
+pub const DOTGOTHIC16_TTF: &[u8] = include_bytes!("../assets/fonts/DotGothic16-Regular.ttf");
+pub const DOTGOTHIC16_FONT: Font = Font::with_name(DOTGOTHIC16_NAME);
+
 pub const ALL_THEMES: [UiTheme; 6] = [
     UiTheme::TwilightIndigo,
     UiTheme::MateriaBlue,
@@ -22,8 +26,11 @@ pub const ALL_THEMES: [UiTheme; 6] = [
     UiTheme::ClassicRetro,
 ];
 pub const ALL_FRAMES: [UiWindowFrame; 2] = [UiWindowFrame::ClassicBevel, UiWindowFrame::Minimal];
-pub const ALL_HEADINGS: [UiHeadingStyle; 2] =
-    [UiHeadingStyle::ModernSans, UiHeadingStyle::RetroMono];
+pub const ALL_HEADINGS: [UiHeadingStyle; 3] = [
+    UiHeadingStyle::ModernSans,
+    UiHeadingStyle::RetroMono,
+    UiHeadingStyle::DotGothic,
+];
 
 pub fn theme_label(preset: UiTheme) -> &'static str {
     match preset {
@@ -58,6 +65,7 @@ pub fn heading_label(style: UiHeadingStyle) -> &'static str {
     match style {
         UiHeadingStyle::ModernSans => "Modern Sans",
         UiHeadingStyle::RetroMono => "Retro Mono",
+        UiHeadingStyle::DotGothic => "DotGothic16",
     }
 }
 
@@ -346,13 +354,18 @@ impl UiStyle {
     }
 
     pub fn heading<'a>(&self, label: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        text(label.into()).size(size).font(Font {
-            weight: font::Weight::Semibold,
-            ..match self.headings {
-                UiHeadingStyle::ModernSans => Font::DEFAULT,
-                UiHeadingStyle::RetroMono => Font::MONOSPACE,
-            }
-        })
+        let font = match self.headings {
+            UiHeadingStyle::ModernSans => Font {
+                weight: font::Weight::Semibold,
+                ..Font::DEFAULT
+            },
+            UiHeadingStyle::RetroMono => Font {
+                weight: font::Weight::Semibold,
+                ..Font::MONOSPACE
+            },
+            UiHeadingStyle::DotGothic => DOTGOTHIC16_FONT,
+        };
+        text(label.into()).size(size).font(font)
     }
 
     pub fn label<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
@@ -968,5 +981,13 @@ mod tests {
                 check(thumb, t.inset, 3.2);
             }
         }
+    }
+
+    #[test]
+    fn dotgothic16_asset_and_heading_option_are_registered() {
+        assert_eq!(DOTGOTHIC16_TTF.len(), 2_069_236);
+        assert!(DOTGOTHIC16_TTF.starts_with(b"\0\x01\0\0"));
+        assert!(ALL_HEADINGS.contains(&UiHeadingStyle::DotGothic));
+        assert_eq!(heading_label(UiHeadingStyle::DotGothic), "DotGothic16");
     }
 }

@@ -78,6 +78,7 @@ pub enum UiHeadingStyle {
     #[default]
     ModernSans,
     RetroMono,
+    DotGothic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,5 +412,15 @@ mod tests {
         assert_eq!(rp.ui_frame, UiWindowFrame::Minimal);
         assert_eq!(rp.ui_headings, UiHeadingStyle::RetroMono);
         assert!(!rp.show_mascot);
+        config.profiles.get_mut("default").unwrap().ui_headings = UiHeadingStyle::DotGothic;
+        config.save_atomic(&path).unwrap();
+        let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
+            LoadOutcome::Loaded(c) => c,
+            LoadOutcome::RecoveredFromBackup { .. } => panic!("unexpected backup recovery"),
+        };
+        assert_eq!(
+            reloaded.profiles["default"].ui_headings,
+            UiHeadingStyle::DotGothic
+        );
     }
 }

@@ -15,6 +15,7 @@ fn main() -> iced::Result {
         .title("DQXPenguin — Dragon Quest X Online")
         .theme(app::App::theme)
         .subscription(app::App::subscription)
+        .font(theme::DOTGOTHIC16_TTF)
         .window(window::Settings {
             size: INITIAL_SIZE,
             min_size: Some(Size::new(960., 640.)),

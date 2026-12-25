@@ -27,7 +27,8 @@
 | [`XLM`](https://github.com/Blooym/xlm) | `v0.4.0` (`242ce078...`) | **AGPL-3.0** | Reference only — **do not copy code** into DQXPenguin unless choosing AGPL. |
 | [`Bottles`](https://github.com/flathub/com.usebottles.bottles) / [`Heroic`](https://github.com/flathub/com.heroicgameslauncher.hgl) / [`Lutris`](https://github.com/flathub/net.lutris.Lutris) | Flathub manifests (Dec 2026) | GPL-3.0 | Reference for Flatpak UMU bundling & `shortcuts.vdf` (note Lutris vendors MIT-licensed `ValvePython VDF 3.2`). |
 | [`AberrantWolf/dqx-proton-helper`](https://github.com/AberrantWolf/dqx-proton-helper) | `6ace0e35...` (2026-11-07) | Unlicense | Primary Wine 11.11 research reference. |
-| [Ethene Wiki](https://ethene.wiki/wiki/Linux_Installation?oldid=22248) | rev `22248` (2026-11-26) | CC BY-SA 4.0 | Community doc reference & contribution target. |
+| [`ethene.wiki`](https://ethene.wiki/wiki/Linux_Installation?oldid=22248) | rev `22248` (2026-11-26) | CC BY-SA 4.0 | Community doc reference & contribution target. |
+| [`fontworks-fonts/DotGothic16`](https://github.com/fontworks-fonts/DotGothic16) | `14517183...` (2021-10-22) · TTF SHA-256 `155da8f318553c11d9dffc2affbc7c2114c6a46f9740bcf639ed5568af92be71` · OFL SHA-256 `b6630c61ea078cacd7fabe37d14ffe557a0b45b06683374a9aa9e24262993e33` | **SIL OFL-1.1** (no Reserved Font Name) | Embedded unmodified via `include_bytes!` alongside `DotGothic16-OFL.txt` (FSF/OFL FAQ compatible aggregation with `GPL-3.0-or-later`; never sold standalone). |
 
 ---
 
@@ -36,6 +37,7 @@
 | Category | DQXPenguin MAY Distribute | DQXPenguin MUST Fetch from Official Upstream | DQXPenguin MUST NEVER Bundle / Mirror / Bypass |
 |---|---|---|---|
 | Own Rust/CLI/GUI code + docs + icons | Yes (under `GPL-3.0-or-later`) | — | — |
+| `DotGothic16-Regular.ttf` + `DotGothic16-OFL.txt` | Yes, unmodified with `SIL OFL-1.1` license text (never sold standalone) | — | Modified copies under the same name or standalone resale |
 | `umu-launcher` zipapp (in Flatpak) | Yes, with full GPLv3 license + source compliance | Preferred on non-Flatpak | — |
 | `GE-Proton` / `Proton-CachyOS` / `steamrt4` | No (avoid redistributing mixed-license tarballs) | Yes (pinned + SHA-512/SHA-256 verified) | — |
 | `DQXInstaller_ft.zip` | No | Yes, directly from `download.dqx.jp` on user action | Paid expansion installers, patched client files, `DQXConfig`/`DQXLauncher` modified EXEs |

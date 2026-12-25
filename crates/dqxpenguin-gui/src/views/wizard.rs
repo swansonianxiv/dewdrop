@@ -8,7 +8,7 @@ use crate::{
 };
 use dqxpenguin_core::{
     clarity::{ProviderTier, TranslationProviderInfo, all_translation_providers, provider_info},
-    config::TranslationProviderKind,
+    config::{TranslationProviderKind, UiHeadingStyle},
     prefix::deps::DiskSpaceStatus,
 };
 use iced::{
@@ -1116,8 +1116,12 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
         let jp_pill = t
             .panel(
                 column![
-                    t.label(item.japanese, 14)
-                        .wrapping(text::Wrapping::WordOrGlyph),
+                    (if t.headings == UiHeadingStyle::DotGothic {
+                        t.heading(item.japanese, 14)
+                    } else {
+                        t.label(item.japanese, 14)
+                    })
+                    .wrapping(text::Wrapping::WordOrGlyph),
                     text(item.romaji).color(t.muted).size(12)
                 ]
                 .spacing(4),

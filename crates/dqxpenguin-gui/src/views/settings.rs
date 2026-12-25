@@ -329,7 +329,7 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
             row![title("Window frame"), frames]
                 .spacing(12)
                 .align_y(Center),
-            row![title("Heading style"), headings]
+            row![title("Heading style"), headings.wrap()]
                 .spacing(12)
                 .align_y(Center),
             t.switch(

@@ -34,6 +34,7 @@ install -m 0644 "$ROOT/packaging/dqxpenguin.desktop" "$APPDIR/usr/share/applicat
 install -m 0644 "$ROOT/assets/icon.svg" "$APPDIR/dqxpenguin.svg"
 install -m 0644 "$ROOT/assets/icon.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/dqxpenguin.svg"
 install -m 0644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/dqxpenguin/LICENSE"
+install -m 0644 "$ROOT/crates/dqxpenguin-gui/assets/fonts/DotGothic16-OFL.txt" "$APPDIR/usr/share/licenses/dqxpenguin/DotGothic16-OFL.txt"
 
 if command -v rsvg-convert >/dev/null 2>&1; then
     rsvg-convert -w 256 -h 256 "$ROOT/assets/icon.svg" -o "$APPDIR/usr/share/icons/hicolor/256x256/apps/dqxpenguin.png"

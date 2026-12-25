@@ -1988,6 +1988,12 @@ mod tests {
         verify(&loaded);
         let _ = loaded.update(Message::Theme(UiTheme::MateriaBlue));
         assert!(loaded.saved);
+        let _ = loaded.update(Message::HeadingStyle(UiHeadingStyle::DotGothic));
+        assert!(!loaded.saved);
+        assert_eq!(loaded.style().headings, UiHeadingStyle::DotGothic);
+        loaded.run(Job::Save).unwrap();
+        let reloaded = Setup::load(&paths).unwrap();
+        assert_eq!(reloaded.style().headings, UiHeadingStyle::DotGothic);
     }
 
     #[test]
@@ -2329,6 +2335,14 @@ mod tests {
         };
         let out_dir = PathBuf::from(out_dir);
         fs::create_dir_all(&out_dir).unwrap();
+
+        static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
+        LOAD_FONTS.call_once(|| {
+            iced_tiny_skia::graphics::text::font_system()
+                .write()
+                .expect("font system")
+                .load_font(std::borrow::Cow::Borrowed(crate::theme::DOTGOTHIC16_TTF));
+        });
         let loaded = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2461,6 +2475,14 @@ mod tests {
         };
         let out_dir = PathBuf::from(out_dir);
         fs::create_dir_all(&out_dir).unwrap();
+
+        static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
+        LOAD_FONTS.call_once(|| {
+            iced_tiny_skia::graphics::text::font_system()
+                .write()
+                .expect("font system")
+                .load_font(std::borrow::Cow::Borrowed(crate::theme::DOTGOTHIC16_TTF));
+        });
 
         let render_at = |name: &str, state: &Setup, size: Size| {
             let pixels = Size::new(size.width as u32, size.height as u32);
@@ -2687,6 +2709,33 @@ mod tests {
         materia.edit().clarity_enabled = false;
         materia.saved = true;
         render_one("theme_settings_appearance", &materia);
+
+        let mut materia_dot = recovery_home(&main, false);
+        let profile = materia_dot.edit();
+        profile.ui_theme = UiTheme::MateriaBlue;
+        profile.ui_frame = UiWindowFrame::ClassicBevel;
+        profile.ui_headings = UiHeadingStyle::DotGothic;
+        materia_dot.saved = true;
+        render_at(
+            "theme_materia_blue_dotgothic_home",
+            &materia_dot,
+            crate::INITIAL_SIZE,
+        );
+
+        let mut twilight_dot = home_default.clone();
+        twilight_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
+        twilight_dot.saved = true;
+        render_one("theme_twilight_dotgothic_home", &twilight_dot);
+
+        let mut settings_dot = materia.clone();
+        settings_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
+        settings_dot.saved = true;
+        render_one("theme_settings_dotgothic", &settings_dot);
+
+        let mut s5_dot = s5.clone();
+        s5_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
+        s5_dot.saved = true;
+        render_one("wizard_step5_guide_dotgothic", &s5_dot);
 
         // Home (Japanese-only hero + compact English opt-in card).
         let mut home_jp = main.clone();
