@@ -83,25 +83,29 @@ fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Butt
     let indicator: Element<'a, Message> = if is_done {
         icons::icon(Icon::Check, GREEN, 16)
     } else {
-        label(format!("{:02}", step.index() + 1), 12)
+        mono(format!("{:02}", step.index() + 1), 12)
             .color(if is_current { GOLD } else { SUBTLE })
             .into()
     };
     button(
         row![
             container(indicator).width(20).align_x(Center),
-            heading(step.copy().0, 15)
+            label(step.copy().0, 14)
         ]
-        .spacing(8)
+        .spacing(10)
         .align_y(Center),
     )
-    .padding([8, 10])
+    .padding([8, 12])
     .width(Fill)
     .on_press_maybe(can_move.then_some(Message::Step(step)))
     .style(move |_, status| {
         use button::Status::*;
         let (bg, fg, border_color) = match (status, is_current) {
-            (_, true) => (Some(CARD.into()), GOLD, IVORY),
+            (_, true) => (
+                Some(GOLD.scale_alpha(0.14).into()),
+                GOLD,
+                GOLD.scale_alpha(0.55),
+            ),
             (Pressed, false) => (Some(PRESS_BG.into()), IVORY, LINE),
             (Hovered, false) => (Some(HOVER_BG.into()), IVORY, Color::TRANSPARENT),
             (Disabled, false) => (None, SUBTLE, Color::TRANSPARENT),
@@ -113,7 +117,7 @@ fn step_nav<'a>(step: Step, current: Step, can_move: bool) -> iced::widget::Butt
             border: Border {
                 color: border_color,
                 width: 1.,
-                radius: 3.into(),
+                radius: 6.into(),
             },
             ..Default::default()
         }
@@ -168,7 +172,8 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 .padding(iced::Padding::new(0.).right(16))
         )
         .id("wizard")
-        .height(Fill),
+        .height(Fill)
+        .style(scroll_style),
         footer(s)
     ]
     .spacing(20)
@@ -349,8 +354,7 @@ fn folder(s: &Setup) -> Element<'_, Message> {
         column![
             heading("Selected folder", 16),
             panel(
-                text(s.profile().prefix_dir.display().to_string())
-                    .size(13)
+                mono(s.profile().prefix_dir.display().to_string(), 13)
                     .wrapping(text::Wrapping::WordOrGlyph),
                 INSET,
                 LINE
@@ -378,8 +382,7 @@ fn folder(s: &Setup) -> Element<'_, Message> {
         for item in detected {
             let mut meta = row![
                 icons::icon(Icon::Folder, GOLD, 16),
-                text(item.prefix_dir.display().to_string())
-                    .size(13)
+                mono(item.prefix_dir.display().to_string(), 13)
                     .color(IVORY)
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Fill),
@@ -599,13 +602,13 @@ fn translation(s: &Setup) -> Element<'_, Message> {
     let mut body = column![
         option(
             "Japanese Only (Official Client)",
-            "Keep the original game text.",
+            "Keep the original game text",
             !enabled,
             Message::Clarity(false)
         ),
         option(
             "English with DQXClarity",
-            "Use a third-party tool for English text.",
+            "Use a third-party tool for English text",
             enabled,
             Message::Clarity(true)
         )
@@ -628,7 +631,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
         }
         body = body
             .push(notice_with_help(
-                "DQXClarity is an optional third-party tool. Use SimultaneousLaunch so passwords stay in the official launcher.",
+                "DQXClarity is an optional third-party tool. Sign in through the official launcher to keep your password out of DQXClarity.",
                 AMBER,
                 HelpTopic::ClaritySafety,
                 s.expanded_help,
@@ -771,7 +774,7 @@ fn check(s: &Setup) -> Element<'_, Message> {
             subtle_divider(),
             graphics,
         ]
-        .spacing(12);
+        .spacing(8);
         if has_system_note {
             system_card = system_card.push(notice_with_help(
                 "One or more checks need attention — learn what they mean before continuing.",
@@ -909,10 +912,9 @@ fn install(s: &Setup) -> Element<'_, Message> {
     }
 
     let mut summary = column![
-        text(s.profile().prefix_dir.display().to_string())
+        mono(s.profile().prefix_dir.display().to_string(), 13)
             .wrapping(text::Wrapping::WordOrGlyph)
-            .color(MUTED)
-            .size(13),
+            .color(MUTED),
         checklist,
         subtle_divider(),
         actions.wrap(),
@@ -974,42 +976,42 @@ impl Guide {
             entry(
                 "一括インストール",
                 "Ikkatsu Insutōru",
-                "Install All — keep the default install folder.",
+                "Install All — keep the default install folder",
                 GREEN,
                 Some(("Click this", GREEN)),
             ),
             entry(
                 "一括アンインストール",
                 "Ikkatsu Aninsutōru",
-                "Uninstall All — removes installed game files.",
+                "Uninstall All — removes installed game files",
                 RED,
                 Some(("Do not click", RED)),
             ),
             entry(
                 "インストール済",
                 "Insutōru zumi",
-                "Installed (blue OK icon).",
+                "Installed (blue OK icon)",
                 GOLD,
                 Some(("Done", GOLD)),
             ),
             entry(
                 "インストール中",
                 "Insutōru chū",
-                "Installing (hourglass icon).",
+                "Installing (hourglass icon)",
                 GOLD,
                 Some(("In progress", GOLD)),
             ),
             entry(
                 "未インストール",
                 "Mi insutōru",
-                "Not yet installed.",
+                "Not yet installed",
                 LINE,
                 None,
             ),
             entry(
                 "終了する",
                 "Shūryō suru",
-                "Close / Exit after all versions show OK.",
+                "Close / Exit after all versions show OK",
                 LINE,
                 None,
             ),
@@ -1018,23 +1020,23 @@ impl Guide {
             entry(
                 "バージョンアップ進行状況",
                 "Bājon appu shinkō jōkyō",
-                "Update Progress — expect about 30 GB and one restart as the launcher updates itself.",
+                "Update Progress — expect about 30 GB and one restart as the launcher updates itself",
                 GOLD,
                 None,
             ),
-            entry("コンフィグ", "Konfigu", "Config Tool.", LINE, None),
-            entry("プレイ", "Purei", "Play.", GREEN, None),
+            entry("コンフィグ", "Konfigu", "Config Tool", LINE, None),
+            entry("プレイ", "Purei", "Play", GREEN, None),
             entry(
                 "バージョンアップ",
                 "Bājon appu",
-                "Version Update.",
+                "Version Update",
                 LINE,
                 None,
             ),
             entry(
                 "スクウェア・エニックス アカウントでプレイ",
                 "Sukuwea Enikkusu akaunto de purei",
-                "Play with Square Enix Account.",
+                "Play with Square Enix Account",
                 GREEN,
                 Some(("Recommended", GREEN)),
             ),
@@ -1047,30 +1049,30 @@ impl Guide {
             ),
         ];
         const CONFIG: &[Reference] = &[
-            entry("画面設定", "Gamen settei", "Display Settings.", LINE, None),
+            entry("画面設定", "Gamen settei", "Display Settings", LINE, None),
             entry(
                 "仮想フルスクリーン",
                 "Kasō furu sukurīn",
-                "Virtual Fullscreen.",
+                "Virtual Fullscreen",
                 GREEN,
                 Some(("Recommended", GREEN)),
             ),
             entry(
                 "サウンド設定",
                 "Saundo settei",
-                "Audio Settings.",
+                "Audio Settings",
                 LINE,
                 None,
             ),
             entry(
                 "ゲームパッド設定",
                 "Gēmu paddo settei",
-                "Controller Settings.",
+                "Controller Settings",
                 LINE,
                 None,
             ),
-            entry("決定", "Kettei", "Confirm & Save.", GOLD, None),
-            entry("キャンセル", "Kyanseru", "Cancel.", LINE, None),
+            entry("決定", "Kettei", "Confirm & Save", GOLD, None),
+            entry("キャンセル", "Kyanseru", "Cancel", LINE, None),
         ];
         match self {
             Self::Installer => INSTALLER,
@@ -1113,11 +1115,15 @@ pub(crate) fn guide(tab: Guide) -> Element<'static, Message> {
         .padding([8, 12]);
         let danger_row = item.accent == RED;
         let bg = if danger_row {
-            RED.scale_alpha(0.10)
+            RED.scale_alpha(0.08)
         } else {
-            CARD
+            INSET
         };
-        let border = if danger_row { RED } else { LINE };
+        let border = if danger_row {
+            RED.scale_alpha(0.38)
+        } else {
+            LINE
+        };
         let mut right = row![text(item.meaning).size(14).color(IVORY).width(Fill)]
             .spacing(12)
             .align_y(Center)

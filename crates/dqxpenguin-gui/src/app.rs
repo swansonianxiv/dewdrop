@@ -2397,11 +2397,10 @@ mod tests {
         let out_dir = PathBuf::from(out_dir);
         fs::create_dir_all(&out_dir).unwrap();
 
-        let render_one = |name: &str, state: &Setup| {
-            let size = Size::new(1280., 800.);
+        let render_at = |name: &str, state: &Setup, size: Size| {
+            let pixels = Size::new(size.width as u32, size.height as u32);
             let bounds = Rectangle::with_size(size);
-            let viewport =
-                iced_tiny_skia::graphics::Viewport::with_physical_size(Size::new(1280, 800), 1.0);
+            let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, 1.0);
             let theme = crate::theme::classic();
             let style = iced_renderer::Style {
                 text_color: crate::theme::IVORY,
@@ -2456,12 +2455,15 @@ mod tests {
                 crate::theme::CANVAS,
             );
             let mut file = fs::File::create(out_dir.join(format!("{name}.ppm"))).unwrap();
-            writeln!(file, "P6\n1280 800\n255").unwrap();
-            let mut rgb = Vec::with_capacity(1280 * 800 * 3);
+            writeln!(file, "P6\n{} {}\n255", pixels.width, pixels.height).unwrap();
+            let mut rgb = Vec::with_capacity((pixels.width * pixels.height * 3) as usize);
             for px in rgba.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&px[..3]);
             }
             file.write_all(&rgb).unwrap();
+        };
+        let render_one = |name: &str, state: &Setup| {
+            render_at(name, state, Size::new(1280., 800.));
         };
 
         let (tmp, _, base) = fixture();
@@ -2568,6 +2570,14 @@ mod tests {
         render_one("home_english", &home_en);
         render_one("home_pack_update_available", &recovery_home(&main, false));
         render_one("home_post_game_patch", &recovery_home(&main, true));
+        let mut home_default = recovery_home(&main, true);
+        home_default.game_just_updated = None;
+        render_at("home_default_1000x800", &home_default, crate::INITIAL_SIZE);
+        render_at(
+            "home_pack_update_1000x800",
+            &recovery_home(&main, false),
+            crate::INITIAL_SIZE,
+        );
 
         // Home (Japanese-only hero + compact English opt-in card).
         let mut home_jp = main.clone();

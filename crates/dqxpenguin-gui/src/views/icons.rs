@@ -43,10 +43,10 @@ impl Icon {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="m10.5 5.5-1.4 3.6-3.6 1.4 1.4-3.6 3.6-1.4Z"/></svg>"##
             }
             Self::Play => {
-                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#FFFFFF"><path d="M3 1h2v2h3v2h3v2h3v2h-3v2H8v2H5v2H3Z"/></svg>"##
+                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#FFFFFF"><path d="M4.5 2.75 13 8l-8.5 5.25Z"/></svg>"##
             }
             Self::Check => {
-                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#FFFFFF" d="M1 8l2-2 4 4 6-6 2 2-8 8z"/></svg>"##
+                br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#FFFFFF" d="M2.5 8.5 6 12l7.5-7.5-1.5-1.5L6 9 4 7Z"/></svg>"##
             }
             Self::Alert => {
                 br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 14 13H2L8 2.5Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.3" r="0.35" fill="#FFFFFF"/></svg>"##

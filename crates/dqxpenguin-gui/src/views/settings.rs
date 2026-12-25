@@ -84,8 +84,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     let mut general = column![
         heading("Selected game folder", 16),
         panel(
-            text(p.prefix_dir.display().to_string())
-                .size(13)
+            mono(p.prefix_dir.display().to_string(), 13)
                 .color(MUTED)
                 .wrapping(text::Wrapping::WordOrGlyph),
             INSET,
@@ -122,7 +121,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     }
     general = general.push(subtle_divider()).push(switch(
         "English translation",
-        "Use optional third-party DQXClarity translation.",
+        "Use optional third-party DQXClarity translation",
         p.clarity_enabled,
         idle.then_some(Message::Clarity(!p.clarity_enabled)),
     ));
@@ -184,7 +183,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         ),
         switch(
             "Hiroba event banners",
-            "Show rotating official Dragon Quest X banners from hiroba.dqx.jp on Home.",
+            "Show rotating official Dragon Quest X banners from hiroba.dqx.jp on Home",
             p.show_banners,
             idle.then_some(Message::ToggleBanners)
         ),
@@ -336,12 +335,14 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
         match &check.runtime {
             Ok(state) => {
                 engine = engine.push(
-                    text(format!(
-                        "Active Proton · {}   |   Active UMU · {}",
-                        state.active_proton_id.as_deref().unwrap_or("Automatic"),
-                        state.active_umu_id.as_deref().unwrap_or("System default")
-                    ))
-                    .size(13)
+                    mono(
+                        format!(
+                            "Active Proton · {}   |   Active UMU · {}",
+                            state.active_proton_id.as_deref().unwrap_or("Automatic"),
+                            state.active_umu_id.as_deref().unwrap_or("System default")
+                        ),
+                        12,
+                    )
                     .color(MUTED),
                 );
                 for (i, release) in RuntimeCatalog::builtin().releases.into_iter().enumerate() {
@@ -458,7 +459,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                 ),
                 switch(
                     "Disable Xalia",
-                    "PROTON_USE_XALIA=0 can help with controller startup problems.",
+                    "PROTON_USE_XALIA=0 can help with controller startup problems",
                     p.disable_xalia,
                     idle.then_some(Message::Xalia)
                 ),
@@ -473,7 +474,7 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                 ),
                 switch(
                     "Use WineD3D",
-                    "PROTON_USE_WINED3D=1 uses OpenGL for troubleshooting until DQXPenguin closes.",
+                    "PROTON_USE_WINED3D=1 uses OpenGL for troubleshooting until DQXPenguin closes",
                     s.use_wined3d,
                     idle.then_some(Message::WineD3d)
                 )

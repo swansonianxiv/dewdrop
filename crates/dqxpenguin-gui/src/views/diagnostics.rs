@@ -67,7 +67,15 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             GOLD,
         ),
         row![
-            action("Generate / Refresh Preview", s.start(Job::Preview), true),
+            action(
+                if s.preview.is_some() {
+                    "Refresh Preview"
+                } else {
+                    "Generate Preview"
+                },
+                s.start(Job::Preview),
+                true,
+            ),
             space().width(Fill),
             tab("Text", Format::Text),
             tab("JSON", Format::Json),
@@ -91,7 +99,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         };
         let line_count = contents.lines().count();
         body = body
-            .push(label(format!("Preview — {fmt_name} ({line_count} lines)"), 13).color(MUTED))
+            .push(mono(format!("Preview — {fmt_name} ({line_count} lines)"), 12).color(MUTED))
             .push(
                 panel(
                     text(contents)
@@ -148,7 +156,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 ]
                 .spacing(24),
                 subtle_divider(),
-                text("Click Generate / Refresh Preview above to review the exact report before saving.")
+                text("Click Generate Preview above to review the exact report before saving")
                     .size(13)
                     .color(MUTED),
             ]

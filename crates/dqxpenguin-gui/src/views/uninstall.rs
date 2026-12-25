@@ -20,8 +20,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ]
             .spacing(8)
             .align_y(Center),
-            text(s.profile().prefix_dir.display().to_string())
-                .size(13)
+            mono(s.profile().prefix_dir.display().to_string(), 13)
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .color(MUTED),
             subtle_divider(),

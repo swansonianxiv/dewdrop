@@ -104,11 +104,16 @@ pub(crate) fn sidebar_button<'a>(
 ) -> Element<'a, Message> {
     let tint = if msg.is_some() { MUTED } else { SUBTLE };
     button(
-        row![icons::icon(kind, tint, 16), label(text_label, 14)]
-            .spacing(12)
-            .align_y(Center),
+        row![
+            container(icons::icon(kind, tint, 16))
+                .width(20)
+                .align_x(Center),
+            label(text_label, 14)
+        ]
+        .spacing(10)
+        .align_y(Center),
     )
-    .padding(12)
+    .padding([10, 12])
     .width(Fill)
     .on_press_maybe(msg)
     .style(|_, status| {
@@ -117,7 +122,7 @@ pub(crate) fn sidebar_button<'a>(
             Disabled => (INSET, SUBTLE, LINE),
             Pressed => (PRESS_BG, IVORY, HOVER_LINE),
             Hovered => (HOVER_BG, IVORY, HOVER_LINE),
-            Active => (CARD, IVORY, LINE),
+            Active => (RAISED, IVORY, LINE),
         };
         button::Style {
             background: Some(bg.into()),
@@ -125,7 +130,7 @@ pub(crate) fn sidebar_button<'a>(
             border: Border {
                 color: line,
                 width: 1.,
-                radius: 8.into(),
+                radius: 6.into(),
             },
             ..Default::default()
         }
@@ -202,9 +207,9 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
                 .spacing(12)
                 .align_y(Center),
                 INSET,
-                GOLD.scale_alpha(0.5),
+                GOLD.scale_alpha(0.40),
             )
-            .padding([8, 12])
+            .padding([10, 12])
             .width(Fill),
         );
     }
@@ -230,6 +235,7 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
             )
             .id("page")
             .height(Fill)
+            .style(scroll_style)
         )
     ]
     .into()
