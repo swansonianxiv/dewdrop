@@ -108,7 +108,7 @@ impl Default for UiStyle {
             UiTheme::default(),
             UiWindowFrame::default(),
             UiHeadingStyle::default(),
-            false,
+            true,
         )
     }
 }

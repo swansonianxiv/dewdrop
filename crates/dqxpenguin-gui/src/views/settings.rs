@@ -305,18 +305,17 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
             idle.then_some(Message::WindowFrame(frame)),
         ));
     }
-    let mut headings = row![].spacing(8);
-    for style in ALL_HEADINGS {
-        headings = headings.push(t.chip(
-            heading_label(style),
-            if p.ui_pixel_font {
-                style == UiHeadingStyle::DotGothic
-            } else {
-                p.ui_headings == style
-            },
-            (idle && !p.ui_pixel_font).then_some(Message::HeadingStyle(style)),
-        ));
-    }
+    let pixel_detail: std::borrow::Cow<'_, str> = if p.ui_pixel_font {
+        "Use DotGothic16 across all menus, buttons, labels, and body text".into()
+    } else if p.ui_headings != UiHeadingStyle::ModernSans {
+        format!(
+            "Off — headings only ({}) set in Advanced",
+            heading_label(p.ui_headings)
+        )
+        .into()
+    } else {
+        "Off — using the system font across the launcher".into()
+    };
     let title = |name| t.label(name, 14).width(120);
     t.card(
         column![
@@ -335,12 +334,9 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
             row![title("Window frame"), frames]
                 .spacing(12)
                 .align_y(Center),
-            row![title("Heading style"), headings.wrap()]
-                .spacing(12)
-                .align_y(Center),
             t.switch(
                 "DotGothic16 full UI",
-                "Use DotGothic16 for all menus, buttons, labels, and body text instead of headings only",
+                pixel_detail,
                 p.ui_pixel_font,
                 idle.then_some(Message::TogglePixelFont),
             ),
@@ -528,6 +524,30 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
             }
         }
     }
+    let headings_only = !p.ui_pixel_font && p.ui_headings != UiHeadingStyle::ModernSans;
+    let mut headings = row![].spacing(8);
+    for style in ALL_HEADINGS {
+        headings = headings.push(t.chip(
+            heading_label(style),
+            !p.ui_pixel_font && p.ui_headings == style,
+            idle.then_some(Message::HeadingStyle(style)),
+        ));
+    }
+    let typography = t.card(
+        column![
+            t.heading("Typography", 16),
+            t.switch(
+                "Headings only",
+                "Keep body text in the system font and apply the selected style to headings only",
+                headings_only,
+                idle.then_some(Message::ToggleHeadingsOnly),
+            ),
+            row![t.label("Heading style", 14).width(120), headings.wrap()]
+                .spacing(12)
+                .align_y(Center),
+        ]
+        .spacing(12),
+    );
     column![
         t.card(engine),
         t.card(
@@ -563,7 +583,8 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
             ]
             .spacing(12)
         ),
-        t.card(maintenance)
+        t.card(maintenance),
+        typography
     ]
     .spacing(16)
     .into()

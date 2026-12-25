@@ -50,7 +50,7 @@ pub struct ProfileConfig {
     pub ui_frame: UiWindowFrame,
     #[serde(default)]
     pub ui_headings: UiHeadingStyle,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub ui_pixel_font: bool,
     #[serde(default = "default_true")]
     pub show_mascot: bool,
@@ -129,7 +129,7 @@ impl AppConfig {
             ui_theme: UiTheme::default(),
             ui_frame: UiWindowFrame::default(),
             ui_headings: UiHeadingStyle::default(),
-            ui_pixel_font: false,
+            ui_pixel_font: true,
             show_mascot: true,
             translation_provider: TranslationProviderKind::None,
         };
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(lp.ui_theme, UiTheme::TwilightIndigo);
         assert_eq!(lp.ui_frame, UiWindowFrame::ClassicBevel);
         assert_eq!(lp.ui_headings, UiHeadingStyle::ModernSans);
-        assert!(!lp.ui_pixel_font);
+        assert!(lp.ui_pixel_font);
         assert!(lp.show_mascot);
         let default = config.profiles.get_mut("default").unwrap();
         default.clarity_autorun = true;
@@ -404,7 +404,7 @@ mod tests {
         default.ui_theme = UiTheme::MateriaBlue;
         default.ui_frame = UiWindowFrame::Minimal;
         default.ui_headings = UiHeadingStyle::RetroMono;
-        default.ui_pixel_font = true;
+        default.ui_pixel_font = false;
         default.show_mascot = false;
         config.save_atomic(&path).unwrap();
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(rp.ui_theme, UiTheme::MateriaBlue);
         assert_eq!(rp.ui_frame, UiWindowFrame::Minimal);
         assert_eq!(rp.ui_headings, UiHeadingStyle::RetroMono);
-        assert!(rp.ui_pixel_font);
+        assert!(!rp.ui_pixel_font);
         assert!(!rp.show_mascot);
         config.profiles.get_mut("default").unwrap().ui_headings = UiHeadingStyle::DotGothic;
         config.save_atomic(&path).unwrap();

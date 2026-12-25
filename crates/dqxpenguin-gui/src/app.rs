@@ -345,6 +345,7 @@ pub enum Message {
     WindowFrame(UiWindowFrame),
     HeadingStyle(UiHeadingStyle),
     TogglePixelFont,
+    ToggleHeadingsOnly,
     ToggleMascot,
     Autorun,
     Advanced,
@@ -1108,11 +1109,24 @@ impl Setup {
                 self.edit().ui_frame = frame
             }
             M::HeadingStyle(style)
-                if !self.profile().ui_pixel_font && style != self.profile().ui_headings =>
+                if self.profile().ui_pixel_font || style != self.profile().ui_headings =>
             {
-                self.edit().ui_headings = style
+                let profile = self.edit();
+                profile.ui_pixel_font = false;
+                profile.ui_headings = style;
             }
             M::TogglePixelFont => self.edit().ui_pixel_font = !self.profile().ui_pixel_font,
+            M::ToggleHeadingsOnly => {
+                let profile = self.edit();
+                if !profile.ui_pixel_font && profile.ui_headings != UiHeadingStyle::ModernSans {
+                    profile.ui_pixel_font = true;
+                } else {
+                    profile.ui_pixel_font = false;
+                    if profile.ui_headings == UiHeadingStyle::ModernSans {
+                        profile.ui_headings = UiHeadingStyle::DotGothic;
+                    }
+                }
+            }
             M::ToggleMascot => self.edit().show_mascot = !self.profile().show_mascot,
             M::ToggleBanners => {
                 let enabled = !self.profile().show_banners;
@@ -1785,12 +1799,24 @@ mod tests {
     }
 
     #[cfg(feature = "tiny-skia")]
+    fn load_embedded_fonts() {
+        static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
+        LOAD_FONTS.call_once(|| {
+            iced_tiny_skia::graphics::text::font_system()
+                .write()
+                .expect("font system")
+                .load_font(std::borrow::Cow::Borrowed(crate::theme::DOTGOTHIC16_TTF));
+        });
+    }
+
+    #[cfg(feature = "tiny-skia")]
     #[test]
     fn software_layout_keeps_navigation_in_both_window_sizes() {
         use iced::{
             Font, Size,
             advanced::{layout::Limits, widget::Tree},
         };
+        load_embedded_fonts();
         let (_tmp, _paths, mut s) = fixture();
         let mut check = fake_check(&s);
         let alt = _tmp.path().join("detected-alt");
@@ -1968,10 +1994,17 @@ mod tests {
     fn appearance_previews_immediately_and_persists_only_on_save() {
         let (_tmp, paths, mut s) = fixture();
         s.screen = Screen::Settings;
+        assert!(s.style().full_pixel_font);
+        s.saved = true;
+        let _ = s.update(Message::ToggleHeadingsOnly);
+        assert!(!s.saved);
+        assert!(!s.style().full_pixel_font);
+        assert_eq!(s.style().headings, UiHeadingStyle::DotGothic);
         let verify = |s: &Setup| {
             let t = s.style();
             assert_eq!(t.preset, UiTheme::MateriaBlue);
             assert_eq!(t.frame, UiWindowFrame::Minimal);
+            assert!(!t.full_pixel_font);
             assert_eq!(t.headings, UiHeadingStyle::RetroMono);
             assert!(!s.profile().show_mascot);
         };
@@ -1992,28 +2025,17 @@ mod tests {
         verify(&loaded);
         let _ = loaded.update(Message::Theme(UiTheme::MateriaBlue));
         assert!(loaded.saved);
-        let _ = loaded.update(Message::HeadingStyle(UiHeadingStyle::DotGothic));
+        let _ = loaded.update(Message::ToggleHeadingsOnly);
         assert!(!loaded.saved);
-        assert_eq!(loaded.style().headings, UiHeadingStyle::DotGothic);
+        assert!(loaded.style().full_pixel_font);
         loaded.run(Job::Save).unwrap();
-        let reloaded = Setup::load(&paths).unwrap();
-        assert_eq!(reloaded.style().headings, UiHeadingStyle::DotGothic);
+        let mut reloaded = Setup::load(&paths).unwrap();
+        assert!(reloaded.style().full_pixel_font);
+        let _ = reloaded.update(Message::TogglePixelFont);
         assert!(!reloaded.style().full_pixel_font);
-        let mut full = reloaded;
-        let _ = full.update(Message::TogglePixelFont);
-        assert!(!full.saved);
-        assert!(full.style().full_pixel_font);
-        full.saved = true;
-        let _ = full.update(Message::HeadingStyle(UiHeadingStyle::ModernSans));
-        assert!(full.saved);
-        assert_eq!(full.profile().ui_headings, UiHeadingStyle::DotGothic);
-        full.run(Job::Save).unwrap();
-        let mut full_reloaded = Setup::load(&paths).unwrap();
-        assert!(full_reloaded.style().full_pixel_font);
-        assert_eq!(full_reloaded.style().headings, UiHeadingStyle::DotGothic);
-        let _ = full_reloaded.update(Message::TogglePixelFont);
-        assert!(!full_reloaded.style().full_pixel_font);
-        assert_eq!(full_reloaded.style().headings, UiHeadingStyle::DotGothic);
+        assert_eq!(reloaded.style().headings, UiHeadingStyle::RetroMono);
+        let _ = reloaded.update(Message::TogglePixelFont);
+        assert!(reloaded.style().full_pixel_font);
     }
 
     #[test]
@@ -2133,6 +2155,7 @@ mod tests {
             Font, Size,
             advanced::{layout::Limits, widget::Tree},
         };
+        load_embedded_fonts();
         let (_tmp, _, mut s) = fixture();
         game_files(&s.profile().prefix_dir);
         s.edit().clarity_enabled = true;
@@ -2355,14 +2378,7 @@ mod tests {
         };
         let out_dir = PathBuf::from(out_dir);
         fs::create_dir_all(&out_dir).unwrap();
-
-        static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
-        LOAD_FONTS.call_once(|| {
-            iced_tiny_skia::graphics::text::font_system()
-                .write()
-                .expect("font system")
-                .load_font(std::borrow::Cow::Borrowed(crate::theme::DOTGOTHIC16_TTF));
-        });
+        load_embedded_fonts();
         let loaded = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2495,14 +2511,7 @@ mod tests {
         };
         let out_dir = PathBuf::from(out_dir);
         fs::create_dir_all(&out_dir).unwrap();
-
-        static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
-        LOAD_FONTS.call_once(|| {
-            iced_tiny_skia::graphics::text::font_system()
-                .write()
-                .expect("font system")
-                .load_font(std::borrow::Cow::Borrowed(crate::theme::DOTGOTHIC16_TTF));
-        });
+        load_embedded_fonts();
 
         let render_at = |name: &str, state: &Setup, size: Size| {
             let pixels = Size::new(size.width as u32, size.height as u32);
@@ -2735,6 +2744,7 @@ mod tests {
         profile.ui_theme = UiTheme::MateriaBlue;
         profile.ui_frame = UiWindowFrame::ClassicBevel;
         profile.ui_headings = UiHeadingStyle::DotGothic;
+        profile.ui_pixel_font = false;
         materia_dot.saved = true;
         render_at(
             "theme_materia_blue_dotgothic_home",
@@ -2744,16 +2754,19 @@ mod tests {
 
         let mut twilight_dot = home_default.clone();
         twilight_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
+        twilight_dot.edit().ui_pixel_font = false;
         twilight_dot.saved = true;
         render_one("theme_twilight_dotgothic_home", &twilight_dot);
 
         let mut settings_dot = materia.clone();
         settings_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
+        settings_dot.edit().ui_pixel_font = false;
         settings_dot.saved = true;
         render_one("theme_settings_dotgothic", &settings_dot);
 
         let mut s5_dot = s5.clone();
         s5_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
+        s5_dot.edit().ui_pixel_font = false;
         s5_dot.saved = true;
         render_one("wizard_step5_guide_dotgothic", &s5_dot);
 
@@ -2775,6 +2788,15 @@ mod tests {
         settings_full.edit().ui_pixel_font = true;
         settings_full.saved = true;
         render_one("theme_settings_full_dotgothic", &settings_full);
+
+        let mut settings_adv = settings_dot.clone();
+        settings_adv.advanced = true;
+        settings_adv.saved = true;
+        render_at(
+            "theme_settings_advanced_typography",
+            &settings_adv,
+            Size::new(1280., 2600.),
+        );
 
         let mut s5_full = s5_dot.clone();
         s5_full.edit().ui_pixel_font = true;
