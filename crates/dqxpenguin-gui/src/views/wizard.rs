@@ -12,7 +12,7 @@ use dqxpenguin_core::{
     prefix::deps::DiskSpaceStatus,
 };
 use iced::{
-    Border, Center, Color, Element, Fill, Font,
+    Border, Center, Color, Element, Fill,
     widget::{button, column, container, row, scrollable, space, text},
 };
 
@@ -154,7 +154,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ))
             .push(space().height(8));
     }
-    rail_col = rail_col.push(text("Dragon Quest X Online").size(12).color(t.subtle));
+    rail_col = rail_col.push(t.body("Dragon Quest X Online", 12).color(t.subtle));
     let rail = t.sidebar(rail_col);
 
     let (_, title, subtitle) = s.step.copy();
@@ -172,7 +172,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     .spacing(12)
     .align_y(Center);
     let content = column![
-        column![heading_row, text(subtitle).size(14).color(t.muted)].spacing(8),
+        column![heading_row, t.body(subtitle, 14).color(t.muted)].spacing(8),
         scrollable(
             container(container(body).width(Fill).max_width(1040))
                 .width(Fill)
@@ -212,7 +212,7 @@ fn footer(s: &Setup) -> Element<'_, Message> {
             t.callout(
                 row![
                     icons::icon(Icon::Alert, t.red, 16),
-                    text(e).size(13).color(t.ivory).width(Fill)
+                    t.body(e, 13).color(t.ivory).width(Fill)
                 ]
                 .spacing(12)
                 .align_y(Center),
@@ -233,11 +233,7 @@ fn footer(s: &Setup) -> Element<'_, Message> {
         .push(
             row![
                 back,
-                text(status)
-                    .size(13)
-                    .color(t.gold)
-                    .width(Fill)
-                    .align_x(Center),
+                t.body(status, 13).color(t.gold).width(Fill).align_x(Center),
                 next
             ]
             .spacing(12)
@@ -249,14 +245,17 @@ fn footer(s: &Setup) -> Element<'_, Message> {
 fn folder_checks(s: &Setup) -> Element<'_, Message> {
     let t = s.style();
     let Some(check) = &s.check else {
-        return text(if s.scanning {
-            "Checking free space, game files and saves…"
-        } else {
-            "Re-check the folder to see its status."
-        })
-        .size(13)
-        .color(t.muted)
-        .into();
+        return t
+            .body(
+                if s.scanning {
+                    "Checking free space, game files and saves…"
+                } else {
+                    "Re-check the folder to see its status."
+                },
+                13,
+            )
+            .color(t.muted)
+            .into();
     };
     let deps = &check.report.dependencies;
     let free = deps.available_disk_bytes.map_or_else(
@@ -375,10 +374,10 @@ fn folder(s: &Setup) -> Element<'_, Message> {
             .padding(12)
             .width(Fill),
             controls.wrap(),
-            text(
-                "For an existing game, choose DRAGON QUEST X, drive_c, or the folder containing drive_c."
+            t.body(
+                "For an existing game, choose DRAGON QUEST X, drive_c, or the folder containing drive_c.",
+                13,
             )
-            .size(13)
             .color(t.muted)
         ]
         .spacing(12),
@@ -387,9 +386,11 @@ fn folder(s: &Setup) -> Element<'_, Message> {
     let detected_card = (!detected.is_empty()).then(|| {
         let mut list = column![
             t.heading("Games found on this computer", 16),
-            text("Choose a game to select its folder and check for saves.")
-                .size(13)
-                .color(t.muted)
+            t.body(
+                "Choose a game to select its folder and check for saves.",
+                13
+            )
+            .color(t.muted)
         ]
         .spacing(8);
         for item in detected {
@@ -449,11 +450,13 @@ fn folder(s: &Setup) -> Element<'_, Message> {
                 ]
                 .spacing(8)
                 .align_y(Center),
-                text(format!(
-                    "Dragon Quest X files were found at {}, outside a compatibility folder. Choose the enclosing folder that contains drive_c, or install into a managed folder.",
-                    root.display()
-                ))
-                .size(13)
+                t.body(
+                    format!(
+                        "Dragon Quest X files were found at {}, outside a compatibility folder. Choose the enclosing folder that contains drive_c, or install into a managed folder.",
+                        root.display()
+                    ),
+                    13,
+                )
                 .color(t.muted)
                 .wrapping(text::Wrapping::WordOrGlyph),
             ]
@@ -477,12 +480,9 @@ fn option<'a>(
 ) -> Element<'a, Message> {
     t.choice(
         row![
-            column![
-                t.label(title, 14),
-                text(description).size(13).color(t.muted)
-            ]
-            .spacing(4)
-            .width(Fill),
+            column![t.label(title, 14), t.body(description, 13).color(t.muted)]
+                .spacing(4)
+                .width(Fill),
             t.badge(
                 if selected { "Selected" } else { "Select" },
                 if selected { t.gold } else { t.subtle }
@@ -521,8 +521,7 @@ fn edition(s: &Setup) -> Element<'_, Message> {
         if let Some(path) = &s.trial {
             source = source
                 .push(
-                    text(path.display().to_string())
-                        .size(13)
+                    t.body(path.display().to_string(), 13)
                         .wrapping(text::Wrapping::WordOrGlyph),
                 )
                 .push(t.action(
@@ -539,20 +538,19 @@ fn edition(s: &Setup) -> Element<'_, Message> {
             false,
         ));
     } else {
-        source = source.push(
-            text(if s.scanning {
+        source = source.push(t.body(
+            if s.scanning {
                 "Checking for the base game…"
             } else if s.game() {
                 "Game found. Continue to use it or choose an expansion."
             } else {
                 "Return to Game Folder to locate the base game."
-            })
-            .size(14),
-        );
+            },
+            14,
+        ));
         if let Some(path) = &s.expansion {
             source = source.push(
-                text(path.display().to_string())
-                    .size(13)
+                t.body(path.display().to_string(), 13)
                     .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
@@ -565,8 +563,7 @@ fn edition(s: &Setup) -> Element<'_, Message> {
     body = body.push(
         t.card(
             source.push(
-                text("Only use installer files you trust from Square Enix.")
-                    .size(13)
+                t.body("Only use installer files you trust from Square Enix.", 13)
                     .color(t.muted),
             ),
         ),
@@ -662,11 +659,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
                 s.expanded_help,
             ))
             .push(t.heading("Translation provider", 16))
-            .push(
-                text(PROVIDER_HINT)
-                    .size(13)
-                    .color(t.muted),
-            )
+            .push(t.body(PROVIDER_HINT, 13).color(t.muted))
             .push(filters.wrap());
         for provider in filtered_providers(s.provider_filter, s.profile().translation_provider) {
             let tier = match provider.tier {
@@ -685,7 +678,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
                         ]
                         .spacing(12)
                         .align_y(Center),
-                        text(provider_notes(provider)).size(13).color(t.muted)
+                        t.body(provider_notes(provider), 13).color(t.muted)
                     ]
                     .spacing(4),
                     selected,
@@ -829,13 +822,9 @@ fn check(s: &Setup) -> Element<'_, Message> {
                 deps.gpus.join("\n")
             );
             body = body.push(
-                t.panel(
-                    text(details).font(Font::MONOSPACE).size(13).color(t.muted),
-                    t.inset,
-                    t.line,
-                )
-                .padding(16)
-                .width(Fill),
+                t.panel(t.mono(details, 13).color(t.muted), t.inset, t.line)
+                    .padding(16)
+                    .width(Fill),
             );
         }
     }
@@ -948,7 +937,7 @@ fn install(s: &Setup) -> Element<'_, Message> {
         checklist,
         t.subtle_divider(),
         actions.wrap(),
-        text(hint).size(13).color(t.gold)
+        t.body(hint, 13).color(t.gold)
     ]
     .spacing(12);
     let local = match s.edition {
@@ -958,9 +947,8 @@ fn install(s: &Setup) -> Element<'_, Message> {
     };
     if let Some(path) = local {
         summary = summary.push(
-            text(format!("Selected installer · {}", path.display()))
+            t.body(format!("Selected installer · {}", path.display()), 13)
                 .wrapping(text::Wrapping::WordOrGlyph)
-                .size(13)
                 .color(t.muted),
         );
     }
@@ -1106,12 +1094,17 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
             Message::Guide(id),
         ));
     }
-    let title = match tab {
-        Guide::Installer => "インストールランチャー · Insutōru ranchā",
-        Guide::Launcher => "DQXLauncher",
-        Guide::Config => "DQXConfig",
+    let subtitle: Element<'static, Message> = match tab {
+        Guide::Installer => row![
+            t.label("インストールランチャー", 13).color(t.muted),
+            t.romaji("· Insutōru ranchā", 13).color(t.muted),
+        ]
+        .spacing(6)
+        .into(),
+        Guide::Launcher => t.label("DQXLauncher", 13).color(t.muted).into(),
+        Guide::Config => t.label("DQXConfig", 13).color(t.muted).into(),
     };
-    let mut body = column![tabs, t.label(title, 13).color(t.muted)].spacing(8);
+    let mut body = column![tabs, subtitle].spacing(8);
     for item in tab.entries() {
         let jp_pill = t
             .panel(
@@ -1122,7 +1115,7 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
                         t.label(item.japanese, 14)
                     })
                     .wrapping(text::Wrapping::WordOrGlyph),
-                    text(item.romaji).color(t.muted).size(12)
+                    t.romaji(item.romaji, 12).color(t.muted)
                 ]
                 .spacing(4),
                 t.inset,
@@ -1141,7 +1134,7 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
         } else {
             t.line
         };
-        let mut right = row![text(item.meaning).size(14).color(t.ivory).width(Fill)]
+        let mut right = row![t.body(item.meaning, 14).color(t.ivory).width(Fill)]
             .spacing(12)
             .align_y(Center)
             .width(Fill);

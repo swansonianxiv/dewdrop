@@ -22,15 +22,15 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .color(t.muted),
             t.subtle_divider(),
-            text(
-                "Removed: game files, compatibility folder, isolated DQXClarity, and local Easy Play saves in this folder."
+            t.body(
+                "Removed: game files, compatibility folder, isolated DQXClarity, and local Easy Play saves in this folder.",
+                13,
             )
-            .size(13)
             .color(t.muted),
-            text(
-                "Kept safe: DQXPenguin itself, your saved launcher settings, and any folders outside this path."
+            t.body(
+                "Kept safe: DQXPenguin itself, your saved launcher settings, and any folders outside this path.",
+                13,
             )
-            .size(13)
             .color(t.muted),
         ]
         .spacing(8)
@@ -73,10 +73,10 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             .push(t.callout(
                 row![
                     icons::icon(Icon::Alert, t.amber, 16),
-                    text(
-                        "This folder is external. DQXPenguin only deletes managed game folders to protect other files."
+                    t.body(
+                        "This folder is external. DQXPenguin only deletes managed game folders to protect other files.",
+                        13,
                     )
-                    .size(13)
                     .color(t.ivory)
                     .width(Fill),
                 ]
@@ -99,8 +99,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     if !check.prefix_exists {
         return body
             .push(
-                text("No managed game folder to remove.")
-                    .size(14)
+                t.body("No managed game folder to remove.", 14)
                     .color(t.muted),
             )
             .into();
@@ -137,7 +136,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         t.callout(
             column![
                 t.heading(title, 16),
-                text(warning).size(13).color(t.ivory),
+                t.body(warning, 13).color(t.ivory),
                 controls
             ]
             .spacing(12),

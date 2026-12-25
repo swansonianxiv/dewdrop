@@ -344,6 +344,7 @@ pub enum Message {
     Theme(UiTheme),
     WindowFrame(UiWindowFrame),
     HeadingStyle(UiHeadingStyle),
+    TogglePixelFont,
     ToggleMascot,
     Autorun,
     Advanced,
@@ -1106,9 +1107,12 @@ impl Setup {
             M::WindowFrame(frame) if frame != self.profile().ui_frame => {
                 self.edit().ui_frame = frame
             }
-            M::HeadingStyle(style) if style != self.profile().ui_headings => {
+            M::HeadingStyle(style)
+                if !self.profile().ui_pixel_font && style != self.profile().ui_headings =>
+            {
                 self.edit().ui_headings = style
             }
+            M::TogglePixelFont => self.edit().ui_pixel_font = !self.profile().ui_pixel_font,
             M::ToggleMascot => self.edit().show_mascot = !self.profile().show_mascot,
             M::ToggleBanners => {
                 let enabled = !self.profile().show_banners;
@@ -1994,6 +1998,22 @@ mod tests {
         loaded.run(Job::Save).unwrap();
         let reloaded = Setup::load(&paths).unwrap();
         assert_eq!(reloaded.style().headings, UiHeadingStyle::DotGothic);
+        assert!(!reloaded.style().full_pixel_font);
+        let mut full = reloaded;
+        let _ = full.update(Message::TogglePixelFont);
+        assert!(!full.saved);
+        assert!(full.style().full_pixel_font);
+        full.saved = true;
+        let _ = full.update(Message::HeadingStyle(UiHeadingStyle::ModernSans));
+        assert!(full.saved);
+        assert_eq!(full.profile().ui_headings, UiHeadingStyle::DotGothic);
+        full.run(Job::Save).unwrap();
+        let mut full_reloaded = Setup::load(&paths).unwrap();
+        assert!(full_reloaded.style().full_pixel_font);
+        assert_eq!(full_reloaded.style().headings, UiHeadingStyle::DotGothic);
+        let _ = full_reloaded.update(Message::TogglePixelFont);
+        assert!(!full_reloaded.style().full_pixel_font);
+        assert_eq!(full_reloaded.style().headings, UiHeadingStyle::DotGothic);
     }
 
     #[test]
@@ -2736,6 +2756,30 @@ mod tests {
         s5_dot.edit().ui_headings = UiHeadingStyle::DotGothic;
         s5_dot.saved = true;
         render_one("wizard_step5_guide_dotgothic", &s5_dot);
+
+        let mut materia_full = materia_dot.clone();
+        materia_full.edit().ui_pixel_font = true;
+        materia_full.saved = true;
+        render_at(
+            "theme_materia_blue_full_dotgothic_home",
+            &materia_full,
+            crate::INITIAL_SIZE,
+        );
+
+        let mut twilight_full = twilight_dot.clone();
+        twilight_full.edit().ui_pixel_font = true;
+        twilight_full.saved = true;
+        render_one("theme_twilight_full_dotgothic_home", &twilight_full);
+
+        let mut settings_full = settings_dot.clone();
+        settings_full.edit().ui_pixel_font = true;
+        settings_full.saved = true;
+        render_one("theme_settings_full_dotgothic", &settings_full);
+
+        let mut s5_full = s5_dot.clone();
+        s5_full.edit().ui_pixel_font = true;
+        s5_full.saved = true;
+        render_one("wizard_step5_guide_full_dotgothic", &s5_full);
 
         // Home (Japanese-only hero + compact English opt-in card).
         let mut home_jp = main.clone();

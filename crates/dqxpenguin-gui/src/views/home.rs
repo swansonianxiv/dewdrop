@@ -41,7 +41,7 @@ fn help_icon(
             .padding(8)
             .style(button::text)
             .on_press(Message::ToggleHelp(topic)),
-        container(text(hint).size(12).color(t.ivory))
+        container(t.body(hint, 12).color(t.ivory))
             .padding([6, 10])
             .style(move |_| container::Style {
                 background: Some(t.raised.into()),
@@ -104,8 +104,7 @@ fn banner_card(s: &Setup) -> Option<Element<'_, Message>> {
         t.chip("›", false, can_cycle.then_some(Message::BannerNext)),
         t.mono(format!("{} / {}", idx + 1, s.banners.len()), 12)
             .color(t.subtle),
-        text(caption)
-            .size(13)
+        t.body(caption, 13)
             .color(t.muted)
             .wrapping(text::Wrapping::WordOrGlyph)
             .width(Fill),
@@ -130,13 +129,15 @@ fn pack_summary<'a>(
         ClpkDigestStatus::NoHeaderDigest => "No declared digest",
     };
     let mut summary = row![
-        text(format!(
-            "{} — CLPK v{} — {} entries — {digest}",
-            pack.language.as_deref().unwrap_or("Unknown language"),
-            pack.format_version,
-            pack.entry_count
-        ))
-        .size(13)
+        t.body(
+            format!(
+                "{} — CLPK v{} — {} entries — {digest}",
+                pack.language.as_deref().unwrap_or("Unknown language"),
+                pack.format_version,
+                pack.entry_count
+            ),
+            13,
+        )
         .color(t.ivory)
         .width(Fill)
         .wrapping(text::Wrapping::WordOrGlyph)
@@ -322,12 +323,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         play_row
     }
     .wrap();
-    let mut hero = column![
-        header,
-        text(status_detail).size(13).color(t.muted),
-        play_row,
-    ]
-    .spacing(16);
+    let mut hero = column![header, t.body(status_detail, 13).color(t.muted), play_row,].spacing(16);
 
     if easy_play && s.expanded_help == Some(HelpTopic::EasyPlay) {
         hero = hero.push(super::inset_help(
@@ -403,7 +399,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         }
         left = left
             .push(t.heading(title, 15))
-            .push(text(detail).size(13).color(t.muted));
+            .push(t.body(detail, 13).color(t.muted));
         hero = hero.push(
             t.callout(
                 row![left, button, recovery_help()]
@@ -428,7 +424,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         hero = hero.push(
             t.callout(
                 row![
-                    column![t.heading(patch, 15), text(detail).size(13).color(t.muted)]
+                    column![t.heading(patch, 15), t.body(detail, 13).color(t.muted)]
                         .spacing(4)
                         .width(Fill),
                     right
@@ -507,7 +503,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     .wrap();
     hero = hero.push(t.subtle_divider()).push(column![
         actions,
-        text("Use Config Tool for display, sound and controls. On Steam Deck, run updates in Desktop Mode.").size(13).color(t.muted),
+        t.body("Use Config Tool for display, sound and controls. On Steam Deck, run updates in Desktop Mode.", 13).color(t.muted),
     ].spacing(8));
 
     let clarity_card = if !english {
@@ -518,10 +514,10 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ]
             .spacing(12)
             .align_y(Center),
-            text(
+            t.body(
                 "Play with community English translation via DQXClarity without changing your official Japanese setup.",
+                13,
             )
-            .size(13)
             .color(t.muted),
             row![
                 t.action(
@@ -744,8 +740,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 clarity = clarity.push(
                     row![
                         icons::icon(Icon::Alert, t.amber, 16),
-                        text("A language pack could not be inspected.")
-                            .size(13)
+                        t.body("A language pack could not be inspected.", 13)
                             .color(t.amber)
                     ]
                     .spacing(8)
@@ -809,8 +804,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             icons::icon(Icon::Book, t.gold, 16),
             column![
                 t.label("Japanese Button Guide", 14),
-                text("Translations for Square Enix's Japanese installer, launcher, and config windows")
-                    .size(13)
+                t.body("Translations for Square Enix's Japanese installer, launcher, and config windows", 13)
                     .color(t.muted)
             ]
             .spacing(4)

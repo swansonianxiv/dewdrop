@@ -11,7 +11,7 @@ use dqxpenguin_core::{
     runtime::{ProcessRunner, RuntimeState},
 };
 use iced::{
-    Center, Element, Fill, Font,
+    Center, Element, Fill,
     widget::{column, row, space, text},
 };
 
@@ -58,7 +58,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         t.callout(
             row![
                 icons::icon(Icon::Shield, t.gold, 16),
-                text(notice).size(13).color(t.ivory).width(Fill),
+                t.body(notice, 13).color(t.ivory).width(Fill),
             ]
             .spacing(12)
             .align_y(Center),
@@ -103,10 +103,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             )
             .push(
                 t.panel(
-                    text(contents)
-                        .font(Font::MONOSPACE)
-                        .size(13)
-                        .wrapping(text::Wrapping::WordOrGlyph),
+                    t.mono(contents, 13).wrapping(text::Wrapping::WordOrGlyph),
                     t.inset,
                     t.line,
                 )
@@ -123,7 +120,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             .spacing(8)
             .width(Fill);
             for item in items {
-                col = col.push(text(format!("• {item}")).size(13).color(t.muted));
+                col = col.push(t.body(format!("• {item}"), 13).color(t.muted));
             }
             col
         };
@@ -158,9 +155,11 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     ]
                     .spacing(24),
                     t.subtle_divider(),
-                    text("Click Generate Preview above to review the exact report before saving")
-                        .size(13)
-                        .color(t.muted),
+                    t.body(
+                        "Click Generate Preview above to review the exact report before saving",
+                        13
+                    )
+                    .color(t.muted),
                 ]
                 .spacing(16),
             ),

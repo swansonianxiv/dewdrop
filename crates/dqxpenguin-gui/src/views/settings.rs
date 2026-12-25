@@ -5,7 +5,7 @@ use crate::{
 };
 use dqxpenguin_core::{
     clarity::{all_translation_providers, provider_info},
-    config::BackendKind,
+    config::{BackendKind, UiHeadingStyle},
     runtime::RuntimeCatalog,
 };
 use iced::{
@@ -148,16 +148,18 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 s.expanded_help,
             ))
             .push(t.heading("Translation provider", 16))
-            .push(text(wizard::PROVIDER_HINT).size(13).color(t.muted))
+            .push(t.body(wizard::PROVIDER_HINT, 13).color(t.muted))
             .push(choices.wrap())
             .push(
                 t.panel(
-                    text(format!(
-                        "{}: {}",
-                        selected_info.display_name,
-                        wizard::provider_notes(selected_info)
-                    ))
-                    .size(13)
+                    t.body(
+                        format!(
+                            "{}: {}",
+                            selected_info.display_name,
+                            wizard::provider_notes(selected_info)
+                        ),
+                        13,
+                    )
                     .color(t.muted),
                     t.inset,
                     t.line,
@@ -307,8 +309,12 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
     for style in ALL_HEADINGS {
         headings = headings.push(t.chip(
             heading_label(style),
-            p.ui_headings == style,
-            idle.then_some(Message::HeadingStyle(style)),
+            if p.ui_pixel_font {
+                style == UiHeadingStyle::DotGothic
+            } else {
+                p.ui_headings == style
+            },
+            (idle && !p.ui_pixel_font).then_some(Message::HeadingStyle(style)),
         ));
     }
     let title = |name| t.label(name, 14).width(120);
@@ -321,7 +327,7 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
                     .align_y(Center),
                 row![
                     iced::widget::space().width(120),
-                    text(theme_summary(p.ui_theme)).size(13).color(t.muted)
+                    t.body(theme_summary(p.ui_theme), 13).color(t.muted)
                 ]
                 .spacing(12)
             ]
@@ -332,6 +338,12 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
             row![title("Heading style"), headings.wrap()]
                 .spacing(12)
                 .align_y(Center),
+            t.switch(
+                "DotGothic16 full UI",
+                "Use DotGothic16 for all menus, buttons, labels, and body text instead of headings only",
+                p.ui_pixel_font,
+                idle.then_some(Message::TogglePixelFont),
+            ),
             t.switch(
                 "Hiroba event banners",
                 "Show rotating official Dragon Quest X banners from hiroba.dqx.jp on Home",
@@ -388,9 +400,11 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
     }
     let mut maintenance = column![
         t.heading("Game folder maintenance", 16),
-        text("Cache cleanup removes only Temp/.net and dxvk in this dedicated folder.")
-            .size(13)
-            .color(t.muted),
+        t.body(
+            "Cache cleanup removes only Temp/.net and dxvk in this dedicated folder.",
+            13
+        )
+        .color(t.muted),
         row![
             t.action("Create Metadata Snapshot", s.start(Job::Snapshot), false),
             t.action("Clear Runtime Caches", s.start(Job::ClearCaches), false)
@@ -466,37 +480,37 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                     ));
                 }
             }
-            Err(e) => engine = engine.push(text(e.message()).size(13).color(t.amber)),
+            Err(e) => engine = engine.push(t.body(e.message(), 13).color(t.amber)),
         }
         for build in &check.report.umu_caps.proton_builds {
             engine = engine.push(
-                text(format!("Discovered · {}", build.name))
-                    .size(13)
+                t.body(format!("Discovered · {}", build.name), 13)
                     .color(t.muted),
             );
         }
         match &check.snapshots {
-            Err(e) => maintenance = maintenance.push(text(e.message()).size(13).color(t.amber)),
+            Err(e) => maintenance = maintenance.push(t.body(e.message(), 13).color(t.amber)),
             Ok(list) if list.is_empty() => {
-                maintenance = maintenance.push(text("No snapshots yet.").size(13).color(t.muted))
+                maintenance = maintenance.push(t.body("No snapshots yet.", 13).color(t.muted))
             }
             Ok(list) => {
                 for (i, meta) in list.iter().enumerate() {
                     let mut item = row![
-                        text(format!(
-                            "{} · {} files",
-                            meta.created_at.format("%Y-%m-%d %H:%M:%S UTC"),
-                            meta.files.len()
-                        ))
-                        .size(13)
+                        t.body(
+                            format!(
+                                "{} · {} files",
+                                meta.created_at.format("%Y-%m-%d %H:%M:%S UTC"),
+                                meta.files.len()
+                            ),
+                            13,
+                        )
                         .width(Fill)
                     ]
                     .spacing(8)
                     .align_y(Center);
                     if s.restore == Some(i) {
                         maintenance = maintenance.push(
-                            text("Replace registry and metadata in the selected game folder with this snapshot?")
-                                .size(13)
+                            t.body("Replace registry and metadata in the selected game folder with this snapshot?", 13)
                                 .color(t.amber),
                         );
                         item = item

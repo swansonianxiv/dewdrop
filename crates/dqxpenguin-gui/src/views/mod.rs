@@ -12,22 +12,26 @@ use crate::{
 };
 use iced::{
     Center, Color, Element, Fill,
-    widget::{button, center, column, container, row, scrollable, space, text},
+    widget::{button, center, column, container, row, scrollable, space},
 };
 use icons::Icon;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let t = UiStyle::default();
     match app {
-        App::Loading => {
-            center(column![t.brand(), text("Opening your settings…").color(t.muted)].spacing(16))
-                .into()
-        }
+        App::Loading => center(
+            column![
+                t.brand(),
+                t.body("Opening your settings…", 14).color(t.muted)
+            ]
+            .spacing(16),
+        )
+        .into(),
         App::Failed(error) => center(
             t.card(
                 column![
                     t.brand(),
-                    text(error),
+                    t.body(error, 14),
                     t.action("Retry", Some(Message::Retry), true)
                 ]
                 .spacing(16),
@@ -53,7 +57,7 @@ fn help_drawer<'a>(
         header = header.push(icons::icon(kind, tint, 16));
     }
     header = header
-        .push(text(summary).size(13).color(t.ivory).width(Fill))
+        .push(t.body(summary, 13).color(t.ivory).width(Fill))
         .push(t.chip(
             if open { "Hide details" } else { "Learn more" },
             open,
@@ -64,7 +68,7 @@ fn help_drawer<'a>(
         let (title, lines) = topic.content();
         let mut details = column![t.heading(title, 14).color(t.ivory)].spacing(8);
         for line in lines {
-            details = details.push(text(*line).size(13).color(t.muted));
+            details = details.push(t.body(*line, 13).color(t.muted));
         }
         inner = inner.push(t.subtle_divider()).push(details);
     }
@@ -198,7 +202,7 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
             t.panel(
                 row![
                     icons::icon(Icon::Info, t.gold, 16),
-                    text(info).size(13).color(t.ivory).width(Fill)
+                    t.body(info, 13).color(t.ivory).width(Fill)
                 ]
                 .spacing(12)
                 .align_y(Center),
@@ -214,7 +218,7 @@ fn shell(setup: &Setup) -> Element<'_, Message> {
             t.callout(
                 row![
                     icons::icon(Icon::Alert, t.red, 16),
-                    text(error).size(13).color(t.ivory).width(Fill),
+                    t.body(error, 13).color(t.ivory).width(Fill),
                     t.chip("Dismiss", false, Some(Message::Dismiss))
                 ]
                 .spacing(12)

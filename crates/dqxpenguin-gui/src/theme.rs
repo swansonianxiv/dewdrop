@@ -74,6 +74,7 @@ pub struct UiStyle {
     pub preset: UiTheme,
     pub frame: UiWindowFrame,
     pub headings: UiHeadingStyle,
+    pub full_pixel_font: bool,
     pub rail: Color,
     pub canvas: Color,
     pub card: Color,
@@ -107,6 +108,7 @@ impl Default for UiStyle {
             UiTheme::default(),
             UiWindowFrame::default(),
             UiHeadingStyle::default(),
+            false,
         )
     }
 }
@@ -121,10 +123,20 @@ fn edge(color: Color, radius: f32) -> Border {
 
 impl UiStyle {
     pub fn from_profile(profile: &ProfileConfig) -> Self {
-        Self::new(profile.ui_theme, profile.ui_frame, profile.ui_headings)
+        Self::new(
+            profile.ui_theme,
+            profile.ui_frame,
+            profile.ui_headings,
+            profile.ui_pixel_font,
+        )
     }
 
-    pub fn new(preset: UiTheme, frame: UiWindowFrame, headings: UiHeadingStyle) -> Self {
+    pub fn new(
+        preset: UiTheme,
+        frame: UiWindowFrame,
+        headings: UiHeadingStyle,
+        full_pixel_font: bool,
+    ) -> Self {
         match preset {
             UiTheme::TwilightIndigo => {
                 let rail = color!(0x0A0E18);
@@ -134,6 +146,7 @@ impl UiStyle {
                     preset,
                     frame,
                     headings,
+                    full_pixel_font,
                     rail,
                     canvas: color!(0x0F1422),
                     card: color!(0x151C2E),
@@ -169,6 +182,7 @@ impl UiStyle {
                     preset,
                     frame,
                     headings,
+                    full_pixel_font,
                     rail,
                     canvas: color!(0x050712),
                     card: color!(0x06115F),
@@ -204,6 +218,7 @@ impl UiStyle {
                     preset,
                     frame,
                     headings,
+                    full_pixel_font,
                     rail,
                     canvas: color!(0x05110E),
                     card: color!(0x053329),
@@ -239,6 +254,7 @@ impl UiStyle {
                     preset,
                     frame,
                     headings,
+                    full_pixel_font,
                     rail,
                     canvas: color!(0x14060B),
                     card: color!(0x3C0C16),
@@ -274,6 +290,7 @@ impl UiStyle {
                     preset,
                     frame,
                     headings,
+                    full_pixel_font,
                     rail,
                     canvas: color!(0x18130F),
                     card: color!(0x241C16),
@@ -309,6 +326,7 @@ impl UiStyle {
                     preset,
                     frame,
                     headings,
+                    full_pixel_font,
                     rail,
                     canvas: color!(0x0B0C12),
                     card: color!(0x07080D),
@@ -354,29 +372,56 @@ impl UiStyle {
     }
 
     pub fn heading<'a>(&self, label: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        let font = match self.headings {
-            UiHeadingStyle::ModernSans => Font {
-                weight: font::Weight::Semibold,
-                ..Font::DEFAULT
-            },
-            UiHeadingStyle::RetroMono => Font {
-                weight: font::Weight::Semibold,
-                ..Font::MONOSPACE
-            },
-            UiHeadingStyle::DotGothic => DOTGOTHIC16_FONT,
+        let font = if self.full_pixel_font {
+            DOTGOTHIC16_FONT
+        } else {
+            match self.headings {
+                UiHeadingStyle::ModernSans => Font {
+                    weight: font::Weight::Semibold,
+                    ..Font::DEFAULT
+                },
+                UiHeadingStyle::RetroMono => Font {
+                    weight: font::Weight::Semibold,
+                    ..Font::MONOSPACE
+                },
+                UiHeadingStyle::DotGothic => DOTGOTHIC16_FONT,
+            }
         };
         text(label.into()).size(size).font(font)
     }
 
     pub fn label<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        text(value.into()).size(size).font(Font {
-            weight: font::Weight::Medium,
-            ..Font::DEFAULT
-        })
+        let font = if self.full_pixel_font {
+            DOTGOTHIC16_FONT
+        } else {
+            Font {
+                weight: font::Weight::Medium,
+                ..Font::DEFAULT
+            }
+        };
+        text(value.into()).size(size).font(font)
+    }
+
+    pub fn body<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
+        let widget = text(value.into()).size(size);
+        if self.full_pixel_font {
+            widget.font(DOTGOTHIC16_FONT)
+        } else {
+            widget
+        }
+    }
+
+    /// Keeps Latin macrons (`ā ē ī ō ū`) crisp even when DotGothic16 full UI is enabled.
+    pub fn romaji<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
+        text(value.into()).size(size).font(Font::DEFAULT)
     }
 
     pub fn mono<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        text(value.into()).size(size).font(Font::MONOSPACE)
+        text(value.into()).size(size).font(if self.full_pixel_font {
+            DOTGOTHIC16_FONT
+        } else {
+            Font::MONOSPACE
+        })
     }
 
     pub fn brand(&self) -> Element<'static, Message> {
@@ -562,7 +607,7 @@ impl UiStyle {
                 .align_x(Center),
             column![
                 self.label(title, 14),
-                text(detail.into()).size(13).color(self.muted)
+                self.body(detail, 13).color(self.muted)
             ]
             .spacing(4)
             .width(Fill),
@@ -750,7 +795,7 @@ impl UiStyle {
             row![
                 column![
                     self.label(text_label, 14),
-                    text(detail.into()).size(13).color(self.muted)
+                    self.body(detail, 13).color(self.muted)
                 ]
                 .spacing(4)
                 .width(Fill),
@@ -796,30 +841,35 @@ impl UiStyle {
         value: &str,
         on_input: Option<fn(String) -> Message>,
     ) -> TextInput<'a, Message> {
-        text_input(placeholder, value)
+        let input = text_input(placeholder, value)
             .on_input_maybe(on_input)
             .padding([8, 12])
-            .size(14)
-            .style(move |_, status| {
-                use text_input::Status::*;
-                let line = match status {
-                    Focused { .. } => self.gold,
-                    Hovered => self.hover_line,
-                    Active | Disabled => self.line,
-                };
-                text_input::Style {
-                    background: self.inset.into(),
-                    border: edge(line, 6.),
-                    icon: self.muted,
-                    placeholder: self.subtle,
-                    value: if status == Disabled {
-                        self.muted
-                    } else {
-                        self.ivory
-                    },
-                    selection: self.gold.scale_alpha(0.35),
-                }
-            })
+            .size(14);
+        let input = if self.full_pixel_font {
+            input.font(DOTGOTHIC16_FONT)
+        } else {
+            input
+        };
+        input.style(move |_, status| {
+            use text_input::Status::*;
+            let line = match status {
+                Focused { .. } => self.gold,
+                Hovered => self.hover_line,
+                Active | Disabled => self.line,
+            };
+            text_input::Style {
+                background: self.inset.into(),
+                border: edge(line, 6.),
+                icon: self.muted,
+                placeholder: self.subtle,
+                value: if status == Disabled {
+                    self.muted
+                } else {
+                    self.ivory
+                },
+                selection: self.gold.scale_alpha(0.35),
+            }
+        })
     }
 
     /// Tinted callout used for warnings, confirmations and inline help.
@@ -944,6 +994,7 @@ mod tests {
                 preset,
                 UiWindowFrame::ClassicBevel,
                 UiHeadingStyle::ModernSans,
+                false,
             );
             let check = |fg: Color, bg: Color, minimum: f32| {
                 let ratio = fg.relative_contrast(bg);
