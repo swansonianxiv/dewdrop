@@ -64,12 +64,6 @@ ICED_BACKEND=tiny-skia cargo run --release -p dewdrop-gui
 
 Open an issue on [GitHub Issues](https://github.com/swansonianxiv/dewdrop/issues). You can use the **Diagnostics** tab inside Dewdrop to generate and review a redacted system summary to attach to your report. Please never share passwords, API keys, or `user_settings.ini`.
 
-## For Developers
-
-Technical documentation, architecture notes, compatibility research, and the roadmap live in [`docs/`](docs/):
-
-- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [Roadmap](docs/ROADMAP.md) · [Testing](docs/TESTING.md) · [Upstream & Licensing](docs/UPSTREAM.md)
-
 ## License
 
 Dewdrop is open-source software licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE).  

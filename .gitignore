@@ -5,3 +5,6 @@
 *.orig
 *.rej
 .agents/
+/AGENTS.md
+/docs/
+/scripts/poc/
