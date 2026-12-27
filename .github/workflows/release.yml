@@ -109,6 +109,43 @@ jobs:
       - uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/v')
         with:
+          name: Dewdrop ${{ github.ref_name }}
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## How to Download & Run
+
+            ### AppImage (Recommended for most Linux users)
+            1. Download **`Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage`** below.
+            2. Make it executable (right-click → **Properties → Permissions → Allow executing file as program**, or run `chmod +x Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage`).
+            3. Double-click the file to launch Dewdrop.
+
+            > **Tip:** If double-clicking doesn't open on your system (common on distros without FUSE), run:
+            > ```sh
+            > ./Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage --appimage-extract-and-run
+            > ```
+
+            ### Tarball (Manual Install)
+            Download **`dewdrop-${{ steps.meta.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz`**, extract it, and see `INSTALL.md` inside for desktop shortcut instructions.
+
+            ---
+
+            ## Good to Know
+            - **First time?** Dewdrop's setup wizard walks you through choosing a folder, setting up *Dragon Quest X Online*, and optionally installing English translation (`dqxclarity`).
+            - **Window not displaying properly?** Launch with software rendering: `ICED_BACKEND=tiny-skia ./Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage`
+            - **Easy Play (`かんたんプレイ`) saves:** Unregistered Easy Play characters live locally inside your game folder and cannot be recovered if that folder is deleted.
+            - **Found a bug?** Open an issue on [GitHub Issues](https://github.com/swansonianxiv/dewdrop/issues) and include the redacted summary from Dewdrop's **Diagnostics** tab.
+
+            <details>
+            <summary>Optional: Verify download checksums (SHA-256)</summary>
+
+            Download `SHA256SUMS.txt` alongside your release file and run:
+            ```sh
+            sha256sum --ignore-missing -c SHA256SUMS.txt
+            ```
+            </details>
           files: |
             dist/*.tar.gz
             dist/*.AppImage
