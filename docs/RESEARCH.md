@@ -10,8 +10,8 @@
 
 **[CONFIRMED FROM SOURCE]**
 
-- Repository: `/home/smilebomb/.t3/projects/dewdrop` at initial commit `312de8b` (`README.md`, `assets/icon.svg` only; clean git tree).
-- **UnverumLinux ("Universal Will Launcher") Audit `[CONFIRMED FROM SOURCE]`:** Inspected `/home/smilebomb/Documents/Projects/UnverumLinux` (HEAD `a048f7f`, tag `v1.2.0`).
+- Repository: local `dewdrop` workspace at initial commit `312de8b` (`README.md`, `assets/icon.svg` only; clean git tree).
+- **UnverumLinux ("Universal Will Launcher") Audit `[CONFIRMED FROM SOURCE]`:** Inspected local `UnverumLinux` checkout (HEAD `a048f7f`, tag `v1.2.0`).
   - **Overview:** Native Linux UE4/UE5 mod manager (`unverum-linux`, app ID `app.unverum.linux`) built with Tauri v2 + React 19 + TypeScript + Tailwind v4 + Bun + Rust edition 2021. **No `LICENSE` file** in the repo and no `license` field in `Cargo.toml`/`package.json` (confirm reuse terms with user before copying any code verbatim vs. clean-room reimplementation). AppImage-only CI on `ubuntu-22.04` (`NO_STRIP=true`, `SHA256SUMS.txt`, tag-vs-manifest sync check, draft GitHub Release via `softprops/action-gh-release@v2`).
   - **Patterns & crates worth carrying forward into M1 `dewdrop-core`:**
     - Crates: `reqwest` (`default-features = false`, `["json", "stream", "rustls-tls"]`), `tokio`, `serde`/`serde_json`, `futures-util`, `walkdir`, `zip` (`default-features = false`), `dirs`, `uuid`, `chrono`, `regex` (plus `sha2` and `oo7`, which UnverumLinux lacks).

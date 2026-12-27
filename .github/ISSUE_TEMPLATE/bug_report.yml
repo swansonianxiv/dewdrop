@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a bug or compatibility issue in Dewdrop
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Never paste Square Enix credentials, API keys, `user_settings.ini`, or `%APPDATA%/dqxclarity/cache/` files. Use `dewdrop-cli diagnostics preview` (or the Diagnostics view in Dewdrop) to share redacted environment details.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A concise description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Dewdrop...
+        2. Click...
+        3. Observe error...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: System environment
+      description: Distro, GPU, desktop/session (Wayland/X11/Gamescope), and runtime (UMU/Proton/Wine).
+      placeholder: "e.g. CachyOS x86_64, AMD RX 9070 XT, Wayland, umu-run 1.4.4 + Proton"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics output
+      description: Optional — paste the output of `dewdrop-cli diagnostics preview` (review it before posting).
+      render: text

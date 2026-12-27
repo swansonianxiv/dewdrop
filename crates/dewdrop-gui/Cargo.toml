@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+description = "Native iced desktop GUI for Dewdrop, a Linux launcher for Dragon Quest X Online"
 
 [features]
 default = ["wgpu", "tiny-skia", "tokio", "svg", "image", "advanced-shaping", "x11", "wayland"]

@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an enhancement or compatibility improvement for Dewdrop
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What workflow or pain point would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you would expect this to work.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context
+      description: Links, distro/hardware constraints, or clean-room licensing notes if applicable.

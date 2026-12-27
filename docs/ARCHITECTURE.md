@@ -120,7 +120,7 @@ Evaluated across all 10 required criteria (scale: 1–5 or concise rating). **Cr
 6. **Zero plaintext credential ingestion:** Dewdrop never reads, writes, logs, copies, or exports Clarity's `user_settings.ini` secrets or `%APPDATA%/dqxclarity/cache/` cookies. Any future Dewdrop-owned secret uses Freedesktop Secret Service (`oo7`) with `KEYRING → Session-Only → NONE` fallback (mirroring `XIVLauncher.Core`).
 7. **Multi-GPU awareness:** On dual-GPU hosts (such as AMD RX 9070 XT dGPU + Radeon 610M iGPU), support explicit `DXVK_FILTER_DEVICE_NAME` / `DRI_PRIME` selection so games never accidentally bind to the iGPU.
 
-### Patterns Adopted from UnverumLinux (`/home/smilebomb/Documents/Projects/UnverumLinux`)
+### Patterns Adopted from UnverumLinux
 
 - **AppImage env scrubbing (`host_env.rs`):** Scrub `APPIMAGE_POLLUTED_ENVS` and restore `APPIMAGE_ORIG_LD_LIBRARY_PATH` when invoking `umu-run`, `wine`, or `xdg-open`.
 - **Testable launch DI (`launcher.rs`):** `SpawnSpec` + `ProcessRunner` trait (`OsProcessRunner` / `FakeRunner`) and early-exit stderr capture (`last_launch.log`), strictly avoiding `sh -c` shell interpolation.

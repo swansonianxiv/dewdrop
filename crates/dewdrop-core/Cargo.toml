@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+description = "Headless core engine for Dewdrop, a native Linux launcher for Dragon Quest X Online"
 
 [dependencies]
 chrono.workspace = true
