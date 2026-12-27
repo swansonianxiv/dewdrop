@@ -20,25 +20,25 @@ use dewdrop_core::{
     },
     config::{
         AppConfig, BackendKind, LoadOutcome, ProfileConfig, TranslationProviderKind,
-        UiHeadingStyle, UiTheme, UiWindowFrame,
+        UiHeadingStyle, UiScale, UiTheme, UiWindowFrame,
     },
     diagnostics::{DiagnosticErrorCategory, DiagnosticExportFormat, export_report},
     game::{
         DiscoveredInstall, InstallCoordinator, InstallLaunchOptions, PrefixSelection,
-        detect_dqx_in_prefix, discover_existing_installations, resolve_prefix_selection,
+        TrialDownloadResult, detect_dqx_in_prefix, discover_existing_installations,
+        resolve_prefix_selection,
     },
     host_env::find_in_path,
     lock::PrefixLock,
-    paths::AppPaths,
+    paths::{AppPaths, is_protected_path},
     prefix::{
         self, PrefixManager,
         deps::DiskSpaceStatus,
         snapshot::{self, PrefixSnapshotMeta},
     },
     runtime::{
-        CompatibilityBackend, OsProcessRunner, ProcessRunner, RuntimeCatalog, RuntimeInstaller,
-        RuntimeState, SystemWineBackend, UmuProtonBackend, WineWow64Mode,
-        umu::discover_proton_installations,
+        OsProcessRunner, ProcessRunner, RuntimeCatalog, RuntimeInstaller, RuntimeState,
+        resolve_backend,
     },
     session::{
         GameSessionSupervisor, LaunchMode, PreflightSummary, SessionLaunchOptions,
@@ -57,6 +57,12 @@ pub enum Screen {
     Settings,
     Diagnostics,
     Uninstall,
+}
+
+impl Screen {
+    fn shows_discovery(self) -> bool {
+        matches!(self, Self::Wizard | Self::Settings)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,18 +84,11 @@ impl Picker {
     // Portal filters are only hints. Reject unexpected selections before
     // storing a path, inspecting a folder or passing a file to the core.
     fn accepts(self, path: &Path) -> bool {
-        if !path.is_absolute() || path.parent().is_none() {
+        if !path.is_absolute()
+            || path.parent().is_none()
+            || is_protected_path(path, matches!(self, Self::Report(_)))
+        {
             return false;
-        }
-        let mut clarity = false;
-        for part in path.iter() {
-            if part == ".."
-                || part.eq_ignore_ascii_case("user_settings.ini")
-                || (clarity && part.eq_ignore_ascii_case("cache"))
-            {
-                return false;
-            }
-            clarity = part.eq_ignore_ascii_case("dqxclarity");
         }
         match self {
             Self::Folder | Self::Report(_) => true,
@@ -339,11 +338,18 @@ pub enum Message {
     DismissPostUpdate,
     BannerPrev,
     BannerNext,
+    BannerAutoNext,
     BannerOpen,
     ToggleBanners,
+    Escape,
+    ActivityTick,
     Theme(UiTheme),
     WindowFrame(UiWindowFrame),
     HeadingStyle(UiHeadingStyle),
+    Scale(UiScale),
+    ScaleUp,
+    ScaleDown,
+    ScaleReset,
     TogglePixelFont,
     ToggleHeadingsOnly,
     Autorun,
@@ -390,7 +396,8 @@ pub struct Check {
     pub engine: bool,
     pub runtime: Outcome<RuntimeState>,
     pub snapshots: Outcome<Vec<PrefixSnapshotMeta>>,
-    pub discovered: Vec<DiscoveredInstall>,
+    // None means discovery has not run. An empty search is still cacheable.
+    pub discovered: Option<Vec<DiscoveredInstall>>,
     pub prefix_exists: bool,
 }
 
@@ -437,6 +444,8 @@ pub struct Setup {
     pub banners: Vec<BannerSlide>,
     pub banner_index: usize,
     pub banners_loading: bool,
+    banner_pause_ticks: u8,
+    pub activity_frame: u8,
     pub scanning: bool,
     pub picking: bool,
     pub job: Option<Job>,
@@ -532,21 +541,63 @@ impl App {
         .iced_theme()
     }
 
+    pub fn scale_factor(&self) -> f32 {
+        match self {
+            Self::Ready(setup) => setup.profile().ui_scale.factor(),
+            Self::Loading | Self::Failed(_) => UiScale::Normal.factor(),
+        }
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         views::view(self)
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        match self {
-            Self::Ready(setup)
-                if setup.screen == Screen::Home
-                    && setup.profile().show_banners
-                    && setup.banners.len() > 1 =>
+        let mut subs = Vec::new();
+        if let Self::Ready(setup) = self {
+            subs.push(iced::event::listen_with(|event, status, _window| {
+                if status != iced::event::Status::Ignored {
+                    return None;
+                }
+                let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key, modifiers, ..
+                }) = event
+                else {
+                    return None;
+                };
+                if matches!(
+                    key,
+                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)
+                ) {
+                    return Some(Message::Escape);
+                }
+                if modifiers.command() {
+                    return match key.as_ref() {
+                        iced::keyboard::Key::Character("=" | "+") => Some(Message::ScaleUp),
+                        iced::keyboard::Key::Character("-" | "_") => Some(Message::ScaleDown),
+                        iced::keyboard::Key::Character("0") => Some(Message::ScaleReset),
+                        _ => None,
+                    };
+                }
+                None
+            }));
+            if setup.screen == Screen::Home
+                && setup.profile().show_banners
+                && setup.banners.len() > 1
             {
-                iced::time::every(std::time::Duration::from_secs(8)).map(|_| Message::BannerNext)
+                subs.push(
+                    iced::time::every(std::time::Duration::from_secs(8))
+                        .map(|_| Message::BannerAutoNext),
+                );
             }
-            _ => iced::Subscription::none(),
+            if setup.job.is_some() || setup.scanning {
+                subs.push(
+                    iced::time::every(std::time::Duration::from_millis(240))
+                        .map(|_| Message::ActivityTick),
+                );
+            }
         }
+        iced::Subscription::batch(subs)
     }
 }
 
@@ -610,6 +661,8 @@ impl Setup {
             banners: Vec::new(),
             banner_index: 0,
             banners_loading: false,
+            banner_pause_ticks: 0,
+            activity_frame: 0,
             scanning: false,
             picking: false,
             job: None,
@@ -786,21 +839,31 @@ impl Setup {
     fn scan(&mut self) -> Task<Message> {
         self.disarm();
         self.scanning = true;
+        // Retain the previous discovery results in the worker while invalidating readiness.
+        let setup = self.clone();
         self.check = None;
         self.official_only = None;
-        let setup = self.clone();
-        Task::perform(worker(move || setup.inspect(&OsProcessRunner)), |result| {
-            result.unwrap_or_else(|e| Message::Scanned(Err(e)))
-        })
+        Task::perform(
+            worker(move || setup.inspect(&OsProcessRunner, discover_existing_installations)),
+            |result| result.unwrap_or_else(|e| Message::Scanned(Err(e))),
+        )
     }
 
-    fn inspect(&self, runner: &dyn ProcessRunner) -> Result<Message> {
+    fn inspect(
+        &self,
+        runner: &dyn ProcessRunner,
+        discover: impl FnOnce(&AppPaths) -> Vec<DiscoveredInstall>,
+    ) -> Result<Message> {
         let profile = self.profile();
         let prefix = &profile.prefix_dir;
         let runtime = RuntimeInstaller::new(owned_paths(&self.paths))
             .state()
             .map_err(safe_error);
-        let engine = backend(profile, runtime.as_ref().ok()).is_ok();
+        let state = match profile.backend {
+            BackendKind::UmuProton => runtime.as_ref().ok(),
+            BackendKind::SystemWine => None,
+        };
+        let engine = resolve_backend(profile, state, runner).is_ok();
         let mut report =
             match run_preflight_check(prefix, profile.backend, Some(self.name().into()), runner) {
                 Ok(report) => report,
@@ -809,7 +872,11 @@ impl Setup {
                 Err(error)
                     if engine
                         && Picker::Folder.accepts(prefix)
-                        && prefix.canonicalize().is_ok_and(|path| path == *prefix)
+                        && !prefix.is_symlink()
+                        && prefix.is_dir()
+                        && prefix
+                            .canonicalize()
+                            .is_ok_and(|p| !is_protected_path(&p, false))
                         && detect_dqx_in_prefix(prefix)?.is_some() =>
                 {
                     let status = OfficialStatus {
@@ -828,7 +895,11 @@ impl Setup {
             engine,
             runtime,
             snapshots: snapshot::list_snapshots(&self.paths, self.name()).map_err(safe_error),
-            discovered: discover_existing_installations(&self.paths),
+            discovered: if self.screen.shows_discovery() {
+                Some(discover(&self.paths))
+            } else {
+                self.check.as_ref().and_then(|c| c.discovered.clone())
+            },
             prefix_exists: prefix.is_dir() && !prefix.is_symlink(),
         }))))
     }
@@ -915,10 +986,36 @@ impl Setup {
             }
             M::BannerNext if !self.banners.is_empty() => {
                 self.banner_index = (self.banner_index + 1) % self.banners.len();
+                self.banner_pause_ticks = 2;
             }
             M::BannerPrev if !self.banners.is_empty() => {
                 self.banner_index =
                     (self.banner_index + self.banners.len() - 1) % self.banners.len();
+                self.banner_pause_ticks = 2;
+            }
+            M::BannerAutoNext if !self.banners.is_empty() => {
+                if self.banner_pause_ticks > 0 {
+                    self.banner_pause_ticks -= 1;
+                } else {
+                    self.banner_index = (self.banner_index + 1) % self.banners.len();
+                }
+            }
+            M::ActivityTick => {
+                self.activity_frame = (self.activity_frame + 1) % 3;
+            }
+            M::Escape => {
+                if self.expanded_help.is_some() {
+                    self.expanded_help = None;
+                } else if self.armed {
+                    self.armed = false;
+                } else if self.restore.is_some() {
+                    self.restore = None;
+                } else if self.error.is_some() || self.notice.is_some() {
+                    self.error = None;
+                    self.notice = None;
+                } else if self.show_guide && self.screen == Screen::Home {
+                    self.show_guide = false;
+                }
             }
             M::BannerOpen => {
                 if let Some(slide) = self.banners.get(self.banner_index) {
@@ -975,6 +1072,10 @@ impl Setup {
                             } else {
                                 Edition::Trial
                             };
+                        }
+                        // Navigation may have changed screens during a Home scan.
+                        if self.screen.shows_discovery() && check.discovered.is_none() {
+                            return self.scan();
                         }
                         self.check = Some(check);
                     }
@@ -1080,7 +1181,14 @@ impl Setup {
                 if next == Screen::Wizard {
                     self.step = Step::Folder;
                 }
-                return operation::snap_to("page", scrollable::RelativeOffset::START);
+                let scroll = operation::snap_to("page", scrollable::RelativeOffset::START);
+                if next.shows_discovery()
+                    && !self.scanning
+                    && self.check.as_ref().is_none_or(|c| c.discovered.is_none())
+                {
+                    return Task::batch([scroll, self.scan()]);
+                }
+                return scroll;
             }
             M::Step(step) => {
                 self.step = step;
@@ -1099,13 +1207,34 @@ impl Setup {
                     profile.clarity_autorun = false;
                     self.checking_updates = false;
                     self.game_just_updated = None;
-                } else if self.upstream_clarity.is_none() && !self.checking_updates {
-                    return self.check_clarity_updates();
+                } else {
+                    if profile.translation_provider == TranslationProviderKind::None {
+                        profile.translation_provider = TranslationProviderKind::GoogleFree;
+                    }
+                    if self.upstream_clarity.is_none() && !self.checking_updates {
+                        return self.check_clarity_updates();
+                    }
                 }
             }
             M::Theme(theme) if theme != self.profile().ui_theme => self.edit().ui_theme = theme,
             M::WindowFrame(frame) if frame != self.profile().ui_frame => {
                 self.edit().ui_frame = frame
+            }
+            M::Scale(scale) if scale != self.profile().ui_scale => self.edit().ui_scale = scale,
+            M::ScaleUp => {
+                let next = self.profile().ui_scale.step_up();
+                if next != self.profile().ui_scale {
+                    self.edit().ui_scale = next;
+                }
+            }
+            M::ScaleDown => {
+                let next = self.profile().ui_scale.step_down();
+                if next != self.profile().ui_scale {
+                    self.edit().ui_scale = next;
+                }
+            }
+            M::ScaleReset if self.profile().ui_scale != UiScale::Normal => {
+                self.edit().ui_scale = UiScale::Normal;
             }
             M::HeadingStyle(style)
                 if self.profile().ui_pixel_font || style != self.profile().ui_headings =>
@@ -1241,8 +1370,10 @@ impl Setup {
         let prefix = &profile.prefix_dir;
         let installer = || RuntimeInstaller::new(owned_paths(&self.paths));
         let engine = || match profile.backend {
-            BackendKind::SystemWine => backend(profile, None),
-            BackendKind::UmuProton => backend(profile, Some(&installer().state()?)),
+            BackendKind::SystemWine => resolve_backend(profile, None, &OsProcessRunner),
+            BackendKind::UmuProton => {
+                resolve_backend(profile, Some(&installer().state()?), &OsProcessRunner)
+            }
         };
         match job {
             Job::Preview | Job::Export | Job::Inspect => {
@@ -1343,16 +1474,16 @@ impl Setup {
             }
             Job::Clarity | Job::UpdateEnglishPack => {
                 use EnglishPackUpdateStatus::*;
-                let expected_pack_sha = self
-                    .upstream_clarity
-                    .as_ref()
-                    .and_then(|r| r.english_pack_sha256.as_deref());
                 let manager = ClarityManager::new(owned_paths(&self.paths));
                 let rt = tokio::runtime::Handle::current();
                 if job == Job::Clarity {
                     rt.block_on(manager.install_or_update(prefix, None, None))?;
                 }
-                let pack = rt.block_on(manager.update_english_pack(prefix, expected_pack_sha))?;
+                // The asset behind "latest" can change even without a new Clarity version.
+                let expected_pack_sha =
+                    fresh_pack_sha256(|| rt.block_on(fetch_latest_clarity_release()));
+                let pack =
+                    rt.block_on(manager.update_english_pack(prefix, expected_pack_sha.as_deref()))?;
                 if job == Job::UpdateEnglishPack {
                     return Ok(match pack.status {
                         UpdatedAndSynced { .. } => "English pack updated and Game/mods refreshed.",
@@ -1403,9 +1534,8 @@ impl Setup {
                 };
                 if job == Job::Trial {
                     InstallCoordinator::check_disk_for_install(prefix, false)?;
-                    let download = tokio::runtime::Handle::current().block_on(
-                        coordinator.prepare_trial_installer(self.trial.as_deref(), false),
-                    )?;
+                    let download = tokio::runtime::Handle::current()
+                        .block_on(prepare_trial(&coordinator, self.trial.as_deref()))?;
                     coordinator.run_trial_install(
                         backend.as_ref(),
                         &SessionProcessRunner,
@@ -1433,58 +1563,21 @@ impl Setup {
     }
 }
 
-fn backend(
-    profile: &ProfileConfig,
-    state: Option<&RuntimeState>,
-) -> Result<Box<dyn CompatibilityBackend>> {
-    let unavailable = || CoreError::InvalidRuntime("compatibility engine unavailable".into());
-    let valid = |file: &Path| file.is_absolute() && file.is_file();
-    match profile.backend {
-        BackendKind::SystemWine => {
-            let wine = match &profile.wine_path {
-                Some(path) if valid(path) => SystemWineBackend {
-                    wine: path.clone(),
-                    mode: WineWow64Mode::Unknown,
-                    wine_major: 0,
-                },
-                Some(_) => return Err(unavailable()),
-                None => SystemWineBackend::discover(&OsProcessRunner).ok_or_else(unavailable)?,
-            };
-            Ok(Box::new(wine))
-        }
-        BackendKind::UmuProton => {
-            let state = state.ok_or_else(unavailable)?;
-            let root = |id: &str| {
-                state
-                    .installed
-                    .get(id)
-                    .map(|r| &r.root)
-                    .ok_or_else(unavailable)
-            };
-            let umu_run = match &state.active_umu_id {
-                Some(id) => root(id)?.join("umu-run"),
-                None => find_in_path("umu-run", &[]).ok_or_else(unavailable)?,
-            };
-            let proton_path = match (&profile.proton_path, &state.active_proton_id) {
-                (Some(path), _) => path.clone(),
-                (None, Some(id)) => root(id)?.clone(),
-                (None, None) => {
-                    discover_proton_installations(&[])
-                        .into_iter()
-                        .next()
-                        .ok_or_else(unavailable)?
-                        .path
-                }
-            };
-            if !valid(&umu_run) || !valid(&proton_path.join("proton")) {
-                return Err(unavailable());
-            }
-            Ok(Box::new(UmuProtonBackend {
-                umu_run,
-                proton_path,
-            }))
+fn fresh_pack_sha256(fetch: impl FnOnce() -> Result<ClarityUpstreamRelease>) -> Option<String> {
+    fetch().ok().and_then(|release| release.english_pack_sha256)
+}
+
+async fn prepare_trial(
+    coordinator: &InstallCoordinator,
+    local_zip: Option<&Path>,
+) -> Result<TrialDownloadResult> {
+    if local_zip.is_none() {
+        match coordinator.prepare_trial_installer(None, true).await {
+            Err(CoreError::TrialInstallerMissing(_)) => {}
+            result => return result,
         }
     }
+    coordinator.prepare_trial_installer(local_zip, false).await
 }
 
 #[cfg(test)]
@@ -1529,7 +1622,7 @@ mod tests {
             engine: true,
             runtime: Ok(RuntimeState::default()),
             snapshots: Ok(vec![]),
-            discovered: vec![],
+            discovered: Some(vec![]),
             prefix_exists: profile.prefix_dir.is_dir(),
         })
     }
@@ -1596,6 +1689,94 @@ mod tests {
         s.upstream_clarity = Some(release("6.9.0", if patched { "a" } else { "c" }));
         s.game_just_updated = patched.then(|| (BEFORE.into(), AFTER.into()));
         s
+    }
+
+    #[test]
+    fn pack_verification_uses_only_the_current_release() {
+        let cached = release("6.9.0", "a");
+        let rebuilt = release("6.9.0", "b");
+        let digest = fresh_pack_sha256(|| Ok(rebuilt));
+        assert_eq!(digest, Some("b".repeat(64)));
+        assert_ne!(digest, cached.english_pack_sha256);
+        assert_eq!(
+            fresh_pack_sha256(|| Err(CoreError::InvalidClarityTag)),
+            None
+        );
+        assert_eq!(
+            fresh_pack_sha256(|| Ok(ClarityUpstreamRelease {
+                english_pack_sha256: None,
+                ..cached
+            })),
+            None
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn trial_retry_reuses_extracted_media_and_respects_explicit_zip() {
+        let (tmp, paths, _) = fixture();
+        let installer = paths
+            .downloads_dir()
+            .join("DQX_Trial_Installer/DQXInstaller_ft.exe");
+        fs::create_dir_all(installer.parent().unwrap()).unwrap();
+        fs::write(&installer, b"synthetic").unwrap();
+        let coordinator = InstallCoordinator::new(paths);
+        let trial = prepare_trial(&coordinator, None).await.unwrap();
+        assert!(trial.reused_cache);
+        assert_eq!(trial.installer_exe, installer);
+        let missing = tmp.path().join("missing.zip");
+        assert!(matches!(prepare_trial(&coordinator, Some(&missing)).await,
+            Err(CoreError::InvalidPath(path)) if path == missing));
+
+        // A malformed cache is not a cache miss and must not start a download.
+        fs::create_dir(&trial.zip_path).unwrap();
+        assert!(matches!(prepare_trial(&coordinator, None).await,
+            Err(CoreError::InvalidPath(path)) if path == trial.zip_path));
+    }
+
+    #[test]
+    fn discovery_runs_only_for_wizard_and_settings_and_survives_home_refresh() {
+        let (tmp, _, mut s) = fixture();
+        let foreign = tmp.path().join("Steam/steamapps/compatdata/123");
+        game_files(&foreign);
+        let discover = |_: &AppPaths| {
+            dewdrop_core::game::discover_installations_in_roots(std::slice::from_ref(&foreign), &[])
+        };
+        let skip = |_: &AppPaths| panic!("unexpected foreign prefix discovery");
+        s.screen = Screen::Home;
+        let _ = s.update(s.inspect(&NoProcesses, skip).unwrap());
+        assert!(s.check.as_ref().unwrap().discovered.is_none());
+
+        for screen in [Screen::Wizard, Screen::Settings] {
+            let mut setup = s.clone();
+            let _ = setup.update(Message::Screen(screen));
+            assert!(setup.scanning);
+            let _ = setup.update(setup.inspect(&NoProcesses, discover).unwrap());
+            assert!(!setup.scanning);
+            for other in [Screen::Home, Screen::Diagnostics, Screen::Uninstall] {
+                let _ = setup.update(Message::Screen(other));
+                let _ = setup.update(setup.inspect(&NoProcesses, skip).unwrap());
+                let found = setup.check.as_ref().unwrap().discovered.as_ref().unwrap();
+                assert_eq!(found.len(), 1);
+                assert_eq!(found[0].prefix_dir, foreign);
+            }
+            let _ = setup.update(Message::Screen(screen));
+            assert!(!setup.scanning);
+        }
+    }
+
+    #[test]
+    fn opening_settings_during_home_scan_discovers_once_even_when_empty() {
+        let (_tmp, _, mut s) = fixture();
+        s.screen = Screen::Home;
+        let home = s.inspect(&NoProcesses, |_| unreachable!()).unwrap();
+        let _ = s.scan();
+        let _ = s.update(Message::Screen(Screen::Settings));
+        let _ = s.update(home);
+        assert!(s.scanning);
+        let _ = s.update(s.inspect(&NoProcesses, |_| vec![]).unwrap());
+        assert!(!s.scanning);
+        let _ = s.update(Message::Screen(Screen::Wizard));
+        assert!(!s.scanning);
     }
 
     #[test]
@@ -1786,6 +1967,10 @@ mod tests {
         assert!(!Picker::Expansion.accepts(Path::new("/media/uninstall.exe")));
         assert!(!Picker::Trial.accepts(Path::new("/media/user_settings.ini")));
         assert!(!Picker::Trial.accepts(Path::new("/example/dqxclarity/cache/test.zip")));
+        let report = Picker::Report(DiagnosticExportFormat::Json);
+        assert!(!report.accepts(Path::new("/etc/machine-id")));
+        assert!(!report.accepts(Path::new("/tmp/MACHINE-ID")));
+        assert!(report.accepts(Path::new("/tmp/report.json")));
         assert!(!Picker::Folder.accepts(Path::new("/")));
         assert!(!Picker::Folder.accepts(Path::new("relative")));
     }
@@ -1823,6 +2008,8 @@ mod tests {
             Arc::get_mut(&mut check)
                 .unwrap()
                 .discovered
+                .as_mut()
+                .unwrap()
                 .push(DiscoveredInstall {
                     prefix_dir: alt,
                     installation: install,
@@ -1935,12 +2122,17 @@ mod tests {
         s.edit().wine_path = Some(wine);
         s.edit().clarity_enabled = true;
         s.screen = Screen::Home;
+        let home = tmp.path().join("real_home");
+        let link = tmp.path().join("home_link");
+        fs::create_dir(&home).unwrap();
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        s.edit().prefix_dir = link.join("prefix");
         let prefix = &s.profile().prefix_dir;
         game_files(prefix);
         let clarity = dewdrop_core::paths::isolated_clarity_dir(prefix);
         fs::create_dir_all(&clarity).unwrap();
         fs::write(clarity.join("version.update"), [b'x'; 65]).unwrap();
-        let _ = s.update(s.inspect(&NoProcesses).unwrap());
+        let _ = s.update(s.inspect(&NoProcesses, |_| unreachable!()).unwrap());
         assert!(s.error.is_some() && s.check.is_none());
         assert!(s.allowed(Job::Launch(LaunchMode::JapaneseBase)));
         assert!(!s.allowed(Job::Launch(LaunchMode::EnglishClarity { autorun: false })));
@@ -2351,10 +2543,89 @@ mod tests {
         let _ = s.update(Message::BannerNext);
         assert_eq!(s.banner_index, 0);
         assert!(s.saved);
+        // Auto-advance skips immediately after manual navigation so slides don't jump under the cursor.
+        let _ = s.update(Message::BannerAutoNext);
+        assert_eq!(s.banner_index, 0);
+        let _ = s.update(Message::BannerAutoNext);
+        assert_eq!(s.banner_index, 0);
+        let _ = s.update(Message::BannerAutoNext);
+        assert_eq!(s.banner_index, 1);
         let _ = s.update(Message::ToggleBanners);
         assert!(!s.profile().show_banners && !s.saved);
         s.run(Job::Save).unwrap();
         assert!(!Setup::load(&paths).unwrap().profile().show_banners);
+    }
+
+    #[test]
+    fn escape_dismisses_active_overlays_in_priority_order() {
+        let (_tmp, _, mut s) = fixture();
+        s.screen = Screen::Home;
+        s.expanded_help = Some(HelpTopic::EasyPlay);
+        s.armed = true;
+        s.restore = Some(0);
+        s.error = Some("Example error".into());
+        s.show_guide = true;
+
+        let _ = s.update(Message::Escape);
+        assert!(s.expanded_help.is_none() && s.armed);
+        let _ = s.update(Message::Escape);
+        assert!(!s.armed && s.restore == Some(0));
+        let _ = s.update(Message::Escape);
+        assert!(s.restore.is_none() && s.error.is_some());
+        let _ = s.update(Message::Escape);
+        assert!(s.error.is_none() && s.show_guide);
+        let _ = s.update(Message::Escape);
+        assert!(!s.show_guide);
+    }
+
+    #[test]
+    fn ui_scale_updates_live_supports_shortcuts_and_persists_on_save() {
+        let (_tmp, paths, mut s) = fixture();
+        s.screen = Screen::Settings;
+        s.saved = true;
+        assert_eq!(s.profile().ui_scale, UiScale::Normal);
+        assert_eq!(App::Ready(Box::new(s.clone())).scale_factor(), 1.0);
+
+        let _ = s.update(Message::ScaleUp);
+        assert_eq!(s.profile().ui_scale, UiScale::Comfortable);
+        assert!(!s.saved);
+        assert!((App::Ready(Box::new(s.clone())).scale_factor() - 1.10).abs() < f32::EPSILON);
+
+        let _ = s.update(Message::ScaleUp);
+        let _ = s.update(Message::ScaleUp);
+        let _ = s.update(Message::ScaleUp);
+        assert_eq!(s.profile().ui_scale, UiScale::ExtraLarge);
+
+        let _ = s.update(Message::ScaleDown);
+        assert_eq!(s.profile().ui_scale, UiScale::Large);
+        assert!((App::Ready(Box::new(s.clone())).scale_factor() - 1.25).abs() < f32::EPSILON);
+
+        s.run(Job::Save).unwrap();
+        let mut reloaded = Setup::load(&paths).unwrap();
+        assert_eq!(reloaded.profile().ui_scale, UiScale::Large);
+        let _ = reloaded.update(Message::ScaleReset);
+        assert_eq!(reloaded.profile().ui_scale, UiScale::Normal);
+        assert!(!reloaded.saved);
+    }
+
+    #[test]
+    fn enabling_clarity_from_none_defaults_to_google_free() {
+        let (_tmp, _, mut s) = fixture();
+        assert_eq!(
+            s.profile().translation_provider,
+            TranslationProviderKind::None
+        );
+        let _ = s.update(Message::Clarity(true));
+        assert_eq!(
+            s.profile().translation_provider,
+            TranslationProviderKind::GoogleFree
+        );
+        // Explicit diagnostic choice is preserved if already selected or chosen afterwards.
+        let _ = s.update(Message::Provider(TranslationProviderKind::None));
+        assert_eq!(
+            s.profile().translation_provider,
+            TranslationProviderKind::None
+        );
     }
 
     #[cfg(all(feature = "tiny-skia", feature = "image"))]
@@ -2512,10 +2783,11 @@ mod tests {
         fs::create_dir_all(&out_dir).unwrap();
         load_embedded_fonts();
 
-        let render_at = |name: &str, state: &Setup, size: Size| {
+        let render_at_scale = |name: &str, state: &Setup, size: Size, scale: f32| {
             let pixels = Size::new(size.width as u32, size.height as u32);
-            let bounds = Rectangle::with_size(size);
-            let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, 1.0);
+            let logical = Size::new(size.width / scale, size.height / scale);
+            let bounds = Rectangle::with_size(logical);
+            let viewport = iced_tiny_skia::graphics::Viewport::with_physical_size(pixels, scale);
             let t = state.style();
             let theme = t.iced_theme();
             let style = iced_renderer::Style {
@@ -2529,9 +2801,11 @@ mod tests {
             let app = App::Ready(Box::new(state.clone()));
             let mut view = app.view();
             let mut tree = Tree::new(view.as_widget());
-            let layout =
-                view.as_widget_mut()
-                    .layout(&mut tree, &renderer, &Limits::new(Size::ZERO, size));
+            let layout = view.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &Limits::new(Size::ZERO, logical),
+            );
             let mut messages = Vec::new();
             let mut shell = iced::advanced::Shell::new(&mut messages);
             view.as_widget_mut().update(
@@ -2573,6 +2847,9 @@ mod tests {
             }
             file.write_all(&rgb).unwrap();
         };
+        let render_at = |name: &str, state: &Setup, size: Size| {
+            render_at_scale(name, state, size, state.profile().ui_scale.factor());
+        };
         let render_one = |name: &str, state: &Setup| {
             render_at(name, state, Size::new(1280., 800.));
         };
@@ -2592,7 +2869,7 @@ mod tests {
         s1.screen = Screen::Wizard;
         s1.step = Step::Folder;
         let mut c1 = fake_check(&s1);
-        Arc::get_mut(&mut c1).unwrap().discovered = discovered.clone();
+        Arc::get_mut(&mut c1).unwrap().discovered = Some(discovered.clone());
         Arc::get_mut(&mut c1)
             .unwrap()
             .report
@@ -2609,7 +2886,7 @@ mod tests {
         // Wizard Step 3: English enabled with Recommended provider filter.
         let mut s3 = s1.clone();
         s3.step = Step::Translation;
-        s3.edit().clarity_enabled = true;
+        let _ = s3.update(Message::Clarity(true));
         s3.provider_filter = ProviderFilter::Recommended;
         render_one("wizard_step3_translation", &s3);
 
@@ -2619,7 +2896,7 @@ mod tests {
         let mut c4 = fake_check(&s4);
         {
             let inner = Arc::get_mut(&mut c4).unwrap();
-            inner.discovered = discovered.clone();
+            inner.discovered = Some(discovered.clone());
             inner.report.dependencies.multi_gpu_detected = true;
             inner.report.dependencies.ja_jp_locale = true;
             inner.report.dependencies.disk_status = DiskSpaceStatus::Sufficient;
@@ -2664,7 +2941,7 @@ mod tests {
                 "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] (rev c0)".into(),
                 "0f:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Raphael (rev c1)".into(),
             ];
-            Arc::get_mut(&mut mc).unwrap().discovered = discovered;
+            Arc::get_mut(&mut mc).unwrap().discovered = Some(discovered);
         }
         main.check = Some(mc);
 
@@ -2684,6 +2961,14 @@ mod tests {
         let mut home_default = recovery_home(&main, true);
         home_default.game_just_updated = None;
         render_at("home_default_1000x800", &home_default, crate::INITIAL_SIZE);
+        let mut home_scaled = home_default.clone();
+        home_scaled.edit().ui_scale = UiScale::Large;
+        home_scaled.saved = true;
+        render_at(
+            "home_scale_125_1280x800",
+            &home_scaled,
+            Size::new(1280., 800.),
+        );
         render_at(
             "home_pack_update_1000x800",
             &recovery_home(&main, false),

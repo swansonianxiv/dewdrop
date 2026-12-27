@@ -180,10 +180,10 @@ impl ProcessRunner for SessionProcessRunner {
             })?;
         if let Some(prefix) = spec.env.get("WINEPREFIX") {
             // A launcher can exit before its successor finishes starting.
-            let prefix = Path::new(prefix);
+            let prefix = fs::canonicalize(prefix).unwrap_or_else(|_| PathBuf::from(prefix));
             loop {
                 thread::sleep(Duration::from_millis(500));
-                if !dqx_process_present(Path::new("/proc"), prefix) {
+                if !dqx_process_present(Path::new("/proc"), &prefix) {
                     break;
                 }
             }
@@ -215,7 +215,8 @@ fn dqx_process_present(proc_root: &Path, prefix: &Path) -> bool {
             return false;
         };
         let name = name.trim_end().to_ascii_lowercase();
-        if !name.starts_with("dqx") || !name.ends_with(".exe") {
+        // Linux comm contains at most 15 bytes, often cutting off the installer suffix.
+        if !(name.starts_with("dqx") && (name.ends_with(".exe") || name.len() == 15)) {
             return false;
         }
         if fs::read_link(pid.join("cwd")).is_ok_and(|cwd| cwd.starts_with(prefix)) {
@@ -648,6 +649,15 @@ mod tests {
         )
         .unwrap();
         assert!(present("/two"));
+        for name in ["DQXInstaller_ft", "DQXInstaller.ex", "DQXVer7Installe"] {
+            fs::write(pid.join("comm"), format!("{name}\n")).unwrap();
+            assert!(present("/one") && present("/two"));
+            assert!(!present("/three"));
+        }
+        for name in ["XYZInstaller_ft", "DQXInstaller"] {
+            fs::write(pid.join("comm"), name).unwrap();
+            assert!(!present("/one"));
+        }
         fs::write(pid.join("comm"), "dewdrop-cli\n").unwrap();
         assert!(!present("/one"));
     }
@@ -656,7 +666,7 @@ mod tests {
     fn preflight_does_not_create_a_missing_prefix_or_take_a_lock() {
         let tmp = tempdir().unwrap();
         let prefix = tmp.path().join("missing");
-        let runner = runner(&[0; 10]);
+        let runner = runner(&[0; 5]);
         let check = run_preflight_check(&prefix, BackendKind::UmuProton, None, &runner).unwrap();
         assert!(!prefix.exists());
         assert!(!check.ready_for_japanese_play && !check.ready_for_english_play);
@@ -691,7 +701,7 @@ mod tests {
                 prefix,
                 kind,
                 Some("test".into()),
-                &runner(&[0; 8]),
+                &runner(&[0; 3]),
                 umu,
                 wine,
             )

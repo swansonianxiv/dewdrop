@@ -1,8 +1,11 @@
 use std::{
-    fs,
+    fs::{self, File},
+    io,
+    os::fd::AsRawFd,
     path::{Component, Path, PathBuf},
 };
 
+use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
 use serde::Serialize;
 
 use crate::{CoreError, Result};
@@ -91,6 +94,59 @@ impl AppPaths {
     }
 }
 
+/// Reject traversal and locations reserved for private data before accessing them.
+pub fn is_protected_path(path: &Path, reject_machine_id: bool) -> bool {
+    let Ok(absolute) = std::path::absolute(path) else {
+        return true;
+    };
+    let mut clarity = false;
+    for part in absolute.components() {
+        let name = part.as_os_str();
+        if part == Component::ParentDir
+            || name.eq_ignore_ascii_case("user_settings.ini")
+            || (reject_machine_id && name.eq_ignore_ascii_case("machine-id"))
+            || (clarity && name.eq_ignore_ascii_case("cache"))
+        {
+            return true;
+        }
+        clarity = name.eq_ignore_ascii_case("dqxclarity");
+    }
+    false
+}
+
+// Use the pinned descriptor for APIs such as read_dir and tempfile that only
+// take paths. The caller must retain the file for the duration of the operation.
+pub(crate) fn fd_path(file: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// Follow host aliases above the trust boundary only. Normalize trailing
+/// separators so the kernel cannot follow a final symlink before NOFOLLOW.
+pub(crate) fn open_root(path: &Path, flags: OFlags) -> io::Result<File> {
+    let path: PathBuf = path.components().collect();
+    let fd = open(
+        &path,
+        flags | OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )?;
+    Ok(File::from(fd))
+}
+
+pub(crate) fn open_beneath(
+    root: &File,
+    relative: &Path,
+    flags: OFlags,
+    mode: Mode,
+) -> io::Result<File> {
+    Ok(File::from(openat2(
+        root,
+        relative,
+        flags | OFlags::CLOEXEC,
+        mode,
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+    )?))
+}
+
 pub(crate) fn validate_profile(profile: &str) -> Result<()> {
     if profile.trim().is_empty()
         || profile.contains(['/', '\\', '\0'])
@@ -144,6 +200,21 @@ pub fn safe_remove_dir_within(target: &Path, allowed_root: &Path) -> Result<()> 
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn protected_names_are_case_insensitive_and_machine_id_is_optional() {
+        for path in [
+            "../report",
+            "some/User_Settings.INI",
+            "/var/DQXClarity/Cache/sub/file",
+        ] {
+            assert!(is_protected_path(Path::new(path), false));
+        }
+        let id = Path::new("/etc/machine-id");
+        assert!(!is_protected_path(id, false));
+        assert!(is_protected_path(id, true));
+        assert!(!is_protected_path(Path::new("cache/dewdrop/report"), true));
+    }
 
     #[test]
     fn xdg_and_profile_boundaries() {

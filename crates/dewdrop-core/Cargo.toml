@@ -7,7 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 chrono.workspace = true
-futures-util.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 dirs.workspace = true

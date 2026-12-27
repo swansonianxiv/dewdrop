@@ -7,11 +7,11 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     os::unix::fs::MetadataExt,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::Duration,
 };
 
-use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+use rustix::fs::{Mode, OFlags};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -19,15 +19,15 @@ use crate::{
     CoreError, Result,
     config::TranslationProviderKind,
     game::{DQX_WIN_GAME_DIR, DetectedInstallation, detect_dqx_in_prefix},
-    paths::isolated_clarity_dir,
+    paths::{fd_path, is_protected_path, isolated_clarity_dir, open_beneath, open_root},
     runtime::{CompatibilityBackend, LaunchRequest, ProtonVerb, SpawnSpec},
 };
 
 pub use clpk::{ClpkDigestStatus, ClpkInspection, inspect_clpk};
 pub use install::{
     CLARITY_ENGLISH_PACK_URL, CLARITY_LATEST_ZIP_URL, CLARITY_MAX_ZIP_BYTES, ClarityInstallResult,
-    ClarityManager, ENGLISH_PACK_FILE, EnglishPackInstallResult, EnglishPackStatus,
-    EnglishPackUpdateResult, EnglishPackUpdateStatus, KNOWN_DRAGONHOOK_V690_SHA256,
+    ClarityManager, ENGLISH_PACK_FILE, EnglishPackUpdateResult, EnglishPackUpdateStatus,
+    KNOWN_DRAGONHOOK_V690_SHA256,
 };
 pub use updates::{
     CLARITY_RELEASES_API_URL, ClarityUpdateSummary, ClarityUpstreamRelease,
@@ -189,7 +189,7 @@ pub struct DragonHookStatus {
     pub matches_v690_reference: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct ClarityStatus {
     pub installed: bool,
     pub install_dir: PathBuf,
@@ -205,72 +205,120 @@ pub struct ClarityStatus {
 
 // Also guard caller-supplied paths (inspect-pack, --local-zip, --prefix).
 fn check_path(path: &Path) -> Result<()> {
-    let mut clarity = false;
-    for part in std::path::absolute(path)?.components() {
-        let name = part.as_os_str();
-        if part == Component::ParentDir
-            || name.eq_ignore_ascii_case("user_settings.ini")
-            || (clarity && name.eq_ignore_ascii_case("cache"))
-        {
-            return Err(CoreError::InvalidPath(path.into()));
-        }
-        clarity = name.eq_ignore_ascii_case("dqxclarity");
+    if is_protected_path(path, false) {
+        return Err(CoreError::InvalidPath(path.into()));
     }
     Ok(())
 }
 
-fn directory_exists(path: &Path) -> Result<bool> {
-    check_path(path)?;
-    match openat2(
-        CWD,
-        path,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    ) {
-        Ok(_) => Ok(true),
-        Err(rustix::io::Errno::NOENT) => Ok(false),
-        Err(e) => Err(io::Error::from(e).into()),
-    }
+struct Root {
+    path: PathBuf,
+    fd: File,
 }
 
-fn regular_exists(path: &Path) -> Result<bool> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() && meta.nlink() == 1 => Ok(true),
-        Ok(_) => Err(CoreError::InvalidPath(path.into())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e.into()),
+impl Root {
+    fn new(path: &Path) -> Result<Self> {
+        check_path(path)?;
+        let fd = open_root(path, OFlags::PATH)?;
+        // An allowed ancestor alias must not disguise a private directory.
+        check_path(&fs::read_link(fd_path(&fd))?)?;
+        Ok(Self {
+            path: path.into(),
+            fd,
+        })
     }
-}
 
-pub(crate) fn open_regular(path: &Path) -> Result<File> {
-    check_path(path)?;
-    if !regular_exists(path)? {
-        return Err(CoreError::InvalidPath(path.into()));
+    fn prefix(path: &Path) -> Result<Self> {
+        let root = Self::new(path)?;
+        // UMU may leave an unused pfx -> . alias beside the real drive_c.
+        // Never descend through that alias or accept a redirected pfx.
+        let pfx = path.join("pfx");
+        let drive = path.join("drive_c");
+        let direct = root.directory_exists(&drive)?;
+        let nested = if direct
+            && fs::read_link(fd_path(&root.fd).join("pfx"))
+                .is_ok_and(|target| target == Path::new("."))
+        {
+            false
+        } else {
+            root.directory_exists(&pfx.join("drive_c"))?
+        };
+        // Check before considering the legacy fallback, even if the primary
+        // install appears absent through a redirected tools directory.
+        let drive = if nested { pfx.join("drive_c") } else { drive };
+        root.directory_exists(&drive.join("dewdrop-tools"))?;
+        Ok(root)
     }
-    let file = File::from(
-        openat2(
-            CWD,
-            path,
-            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+
+    fn relative<'a>(&self, path: &'a Path) -> Result<&'a Path> {
+        path.strip_prefix(&self.path)
+            .map_err(|_| CoreError::InvalidPath(path.into()))
+    }
+
+    fn lookup(&self, path: &Path, flags: OFlags) -> Result<Option<File>> {
+        check_path(path)?;
+        match open_beneath(&self.fd, self.relative(path)?, flags, Mode::empty()) {
+            Ok(file) => Ok(Some(file)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn directory(&self, path: &Path) -> Result<Option<File>> {
+        self.lookup(path, OFlags::PATH | OFlags::DIRECTORY)
+    }
+
+    fn directory_exists(&self, path: &Path) -> Result<bool> {
+        Ok(self.directory(path)?.is_some())
+    }
+
+    fn regular_exists(&self, path: &Path) -> Result<bool> {
+        let Some(file) = self.lookup(path, OFlags::PATH)? else {
+            return Ok(false);
+        };
+        validate_regular(&file, path)?;
+        Ok(true)
+    }
+
+    fn open_regular(&self, path: &Path) -> Result<File> {
+        if !self.regular_exists(path)? {
+            return Err(CoreError::InvalidPath(path.into()));
+        }
+        let file = open_beneath(
+            &self.fd,
+            self.relative(path)?,
+            OFlags::RDONLY | OFlags::NONBLOCK,
             Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )
-        .map_err(io::Error::from)?,
-    );
+        )?;
+        validate_regular(&file, path)?;
+        Ok(file)
+    }
+}
+
+fn validate_regular(file: &File, path: &Path) -> Result<()> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(CoreError::InvalidPath(path.into()));
     }
-    Ok(file)
+    Ok(())
 }
 
-fn read_version(dir: &Path) -> Result<Option<String>> {
+/// Standalone inputs and Game.ver are anchored at their immediate directory.
+pub(crate) fn open_regular(path: &Path) -> Result<File> {
+    check_path(path)?;
+    let path = std::path::absolute(path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| CoreError::InvalidPath(path.clone()))?;
+    Root::new(parent)?.open_regular(&path)
+}
+
+fn read_version(root: &Root, dir: &Path) -> Result<Option<String>> {
     let path = dir.join("version.update");
-    if !regular_exists(&path)? {
+    if !root.regular_exists(&path)? {
         return Ok(None);
     }
-    let file = open_regular(&path)?;
+    let file = root.open_regular(&path)?;
     if file.metadata()?.len() > 64 {
         return Err(CoreError::PrefixFileTooLarge { path });
     }
@@ -279,8 +327,7 @@ fn read_version(dir: &Path) -> Result<Option<String>> {
     Ok(Some(version.trim().to_owned()))
 }
 
-fn regular_sha256(path: &Path) -> Result<String> {
-    let mut file = open_regular(path)?;
+fn regular_sha256(mut file: File) -> Result<String> {
     let mut digest = Sha256::new();
     let mut buffer = [0; 65536];
     loop {
@@ -293,25 +340,28 @@ fn regular_sha256(path: &Path) -> Result<String> {
     Ok(hex::encode(digest.finalize()))
 }
 
-fn game_directory(game: &DetectedInstallation) -> Result<&Path> {
+fn game_directory<'a>(root: &Root, game: &'a DetectedInstallation) -> Result<&'a Path> {
     let dir = game
         .game_exe
         .parent()
         .ok_or_else(|| CoreError::InvalidPath(game.game_exe.clone()))?;
-    if !directory_exists(dir)? {
+    if !root.directory_exists(dir)? {
         return Err(CoreError::InvalidPath(dir.into()));
     }
     Ok(dir)
 }
 
-fn inspect_hook(game: Option<&DetectedInstallation>) -> Result<Option<DragonHookStatus>> {
+fn inspect_hook(
+    root: &Root,
+    game: Option<&DetectedInstallation>,
+) -> Result<Option<DragonHookStatus>> {
     let Some(game) = game else {
         return Ok(None);
     };
-    let path = game_directory(game)?.join("version.dll");
-    let installed = regular_exists(&path)?;
+    let path = game_directory(root, game)?.join("version.dll");
+    let installed = root.regular_exists(&path)?;
     let observed_sha256 = if installed {
-        Some(regular_sha256(&path)?)
+        Some(regular_sha256(root.open_regular(&path)?)?)
     } else {
         None
     };
@@ -323,15 +373,15 @@ fn inspect_hook(game: Option<&DetectedInstallation>) -> Result<Option<DragonHook
     }))
 }
 
-fn inspect_game_mods_populated(game: Option<&DetectedInstallation>) -> Result<bool> {
+fn inspect_game_mods_populated(root: &Root, game: Option<&DetectedInstallation>) -> Result<bool> {
     let Some(game) = game else {
         return Ok(false);
     };
-    let mods_dir = game_directory(game)?.join("mods");
-    if !directory_exists(&mods_dir)? {
+    let mods_dir = game_directory(root, game)?.join("mods");
+    let Some(dir) = root.directory(&mods_dir)? else {
         return Ok(false);
-    }
-    Ok(fs::read_dir(&mods_dir)?.next().transpose()?.is_some())
+    };
+    Ok(fs::read_dir(fd_path(&dir))?.next().transpose()?.is_some())
 }
 
 #[derive(Default)]
@@ -340,12 +390,12 @@ struct PackFiles {
     other_packs: bool,
 }
 
-fn scan_pack_files(packs: &Path) -> Result<PackFiles> {
+fn scan_pack_files(root: &Root, packs: &Path) -> Result<PackFiles> {
     let mut files = PackFiles::default();
-    if directory_exists(packs)? {
-        for entry in fs::read_dir(packs)? {
+    if let Some(dir) = root.directory(packs)? {
+        for entry in fs::read_dir(fd_path(&dir))? {
             let entry = entry?;
-            let path = entry.path();
+            let path = packs.join(entry.file_name());
             let Some(ext) = path.extension() else {
                 continue;
             };
@@ -364,16 +414,24 @@ fn scan_pack_files(packs: &Path) -> Result<PackFiles> {
     Ok(files)
 }
 
-fn english_pack_newer_than_mods(dest: &Path, game: Option<&DetectedInstallation>) -> Result<bool> {
+fn english_pack_newer_than_mods(
+    root: &Root,
+    dest: &Path,
+    game: Option<&DetectedInstallation>,
+) -> Result<bool> {
     let Some(game) = game else { return Ok(false) };
-    let mods = game_directory(game)?.join("mods");
-    if !directory_exists(&mods)? || !regular_exists(dest)? {
+    let mods = game_directory(root, game)?.join("mods");
+    let Some(dir) = root.directory(&mods)? else {
         return Ok(false);
-    }
-    let pack_time = dest.symlink_metadata()?.modified()?;
+    };
+    let Some(pack) = root.lookup(dest, OFlags::PATH)? else {
+        return Ok(false);
+    };
+    validate_regular(&pack, dest)?;
+    let pack_time = pack.metadata()?.modified()?;
     let mut found = false;
-    for entry in walkdir::WalkDir::new(mods)
-        .follow_root_links(false)
+    for entry in walkdir::WalkDir::new(fd_path(&dir))
+        .follow_root_links(true)
         .follow_links(false)
         .min_depth(1)
         .max_depth(3)
@@ -394,15 +452,24 @@ fn english_pack_newer_than_mods(dest: &Path, game: Option<&DetectedInstallation>
 }
 
 pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
-    directory_exists(prefix_dir)?;
+    let root = match Root::prefix(prefix_dir) {
+        Ok(root) => root,
+        Err(CoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(ClarityStatus {
+                install_dir: isolated_clarity_dir(prefix_dir),
+                ..Default::default()
+            });
+        }
+        Err(e) => return Err(e),
+    };
     let install_dir = isolated_clarity_dir(prefix_dir);
-    directory_exists(&install_dir)?;
+    root.directory_exists(&install_dir)?;
     let exe = install_dir.join("dqxclarity.exe");
-    let executable = regular_exists(&exe)?.then_some(exe);
-    let version_update = read_version(&install_dir)?;
+    let executable = root.regular_exists(&exe)?.then_some(exe);
+    let version_update = read_version(&root, &install_dir)?;
     let game = detect_dqx_in_prefix(prefix_dir)?;
-    let dragonhook = inspect_hook(game.as_ref())?;
-    let game_mods_populated = inspect_game_mods_populated(game.as_ref())?;
+    let dragonhook = inspect_hook(&root, game.as_ref())?;
+    let game_mods_populated = inspect_game_mods_populated(&root, game.as_ref())?;
     let mut warnings = vec![];
     if dragonhook
         .as_ref()
@@ -414,16 +481,18 @@ pub fn inspect_clarity_status(prefix_dir: &Path) -> Result<ClarityStatus> {
     }
     let mut language_packs = vec![];
     let packs = install_dir.join("language-packs");
-    let files = scan_pack_files(&packs)?;
+    let files = scan_pack_files(&root, &packs)?;
     let dest = packs.join(ENGLISH_PACK_FILE);
-    let english_present =
-        files.clpk_paths.contains(&dest) && regular_exists(&dest).unwrap_or(false);
+    let english_present = files.clpk_paths.contains(&dest) && root.regular_exists(&dest)?;
     let only_english_pack_present = english_present && !files.other_packs;
     let english_pack_newer_than_mods = game_mods_populated
         && english_present
-        && english_pack_newer_than_mods(&dest, game.as_ref())?;
+        && english_pack_newer_than_mods(&root, &dest, game.as_ref())?;
     for path in files.clpk_paths {
-        match inspect_clpk(&path) {
+        match root
+            .open_regular(&path)
+            .and_then(|file| clpk::inspect_file(&path, file))
+        {
             Ok(pack) => language_packs.push(pack),
             Err(e) => warnings.push(format!("Could not inspect {path:?}: {e}")),
         }
@@ -482,10 +551,10 @@ pub fn build_clarity_launch_spec(
     prefix_dir: &Path,
     opts: &ClarityLaunchOptions,
 ) -> Result<SpawnSpec> {
-    directory_exists(prefix_dir)?;
+    let root = Root::prefix(prefix_dir)?;
     let dir = isolated_clarity_dir(prefix_dir);
     let executable = dir.join("dqxclarity.exe");
-    if !directory_exists(&dir)? || !regular_exists(&executable)? {
+    if !root.directory_exists(&dir)? || !root.regular_exists(&executable)? {
         return Err(CoreError::ClarityMissing(executable));
     }
     let mut dll_overrides = opts.extra_dll_overrides.clone();
@@ -608,6 +677,27 @@ mod tests {
             inspect_clarity_status(prefix),
             Err(CoreError::PrefixFileTooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn umu_self_alias_uses_real_drive_and_rejects_linked_hook() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let root = default_dqx_dir(prefix);
+        for name in ["Boot/DQXBoot.exe", "Game/DQXGame.exe"] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        symlink(".", prefix.join("pfx")).unwrap();
+        assert!(
+            inspect_clarity_status(prefix)
+                .unwrap()
+                .install_dir
+                .starts_with(prefix.join("drive_c"))
+        );
+        symlink("DQXGame.exe", root.join("Game/version.dll")).unwrap();
+        assert!(inspect_clarity_status(prefix).is_err());
     }
 
     #[test]

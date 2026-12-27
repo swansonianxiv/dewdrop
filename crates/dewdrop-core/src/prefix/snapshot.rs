@@ -246,7 +246,12 @@ pub fn list_snapshots(paths: &AppPaths, profile: &str) -> Result<Vec<PrefixSnaps
         let name = dir.file_name();
         let Some(id) = name.to_str() else { continue };
         if dir.file_type()?.is_dir() && !id.starts_with('.') {
-            snapshots.push(read_manifest(&dir.path(), profile, id)?);
+            match read_manifest(&dir.path(), profile, id) {
+                Ok(meta) => snapshots.push(meta),
+                Err(err) => {
+                    tracing::warn!(snapshot = %id, error = %err, "skipping unreadable prefix snapshot")
+                }
+            }
         }
     }
     snapshots.sort_by_key(|meta| std::cmp::Reverse(meta.created_at));
@@ -327,6 +332,18 @@ mod tests {
         let prefix = paths.prefix_dir("test").unwrap();
         let lock = PrefixLock::acquire(&prefix).unwrap();
         (paths, prefix, lock)
+    }
+
+    #[test]
+    fn unreadable_snapshot_does_not_hide_valid_backups() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (paths, prefix, lock) = fixture(tmp.path());
+        fs::write(prefix.join("version"), b"before").unwrap();
+        let snapshot = create_snapshot(&paths, "test", &prefix, &lock, None).unwrap();
+        fs::create_dir(paths.backups_dir("test").unwrap().join("stray")).unwrap();
+        let listed = list_snapshots(&paths, "test").unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, snapshot.id);
     }
 
     #[test]

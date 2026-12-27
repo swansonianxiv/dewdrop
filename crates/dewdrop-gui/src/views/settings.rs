@@ -1,16 +1,20 @@
-use super::{notice_with_help, wizard};
+use super::{
+    expanded_help_panel, help_icon,
+    icons::{self, Icon},
+    with_help, wizard,
+};
 use crate::{
     app::{HelpTopic, Job, Message, Picker, Setup},
     theme::*,
 };
 use dewdrop_core::{
-    clarity::{all_translation_providers, provider_info},
-    config::{BackendKind, UiHeadingStyle},
+    clarity::{ProviderTier, all_translation_providers, provider_info},
+    config::{BackendKind, UiHeadingStyle, UiScale},
     runtime::RuntimeCatalog,
 };
 use iced::{
-    Center, Element, Fill,
-    widget::{column, row, text},
+    Center, Element, Fill, Padding, Top,
+    widget::{button, column, container, row, text},
 };
 
 pub(crate) fn format_gpu_label(raw: &str) -> (String, String) {
@@ -108,6 +112,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         let others: Vec<_> = check
             .discovered
             .iter()
+            .flatten()
             .filter(|d| d.prefix_dir != p.prefix_dir)
             .collect();
         if !others.is_empty() {
@@ -140,27 +145,28 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             ));
         }
         let selected_info = provider_info(p.translation_provider);
+        let tier_label = match selected_info.tier {
+            ProviderTier::PaidApi => "Paid API",
+            ProviderTier::FreeApi => "Free API",
+            ProviderTier::SelfHostedLocal => "Self-hosted",
+            ProviderTier::Diagnostic => "Diagnostic",
+        };
         general = general
-            .push(notice_with_help(t,
-                "DQXClarity stores DirectLogin passwords and API keys in plaintext. Sign in through the official launcher when possible.",
-                t.amber,
-                HelpTopic::ClaritySafety,
-                s.expanded_help,
-            ))
-            .push(t.heading("Translation provider", 16))
-            .push(t.body(wizard::PROVIDER_HINT, 13).color(t.muted))
+            .push(wizard::provider_heading(s))
             .push(choices.wrap())
             .push(
                 t.panel(
-                    t.body(
-                        format!(
-                            "{}: {}",
-                            selected_info.display_name,
-                            wizard::provider_notes(selected_info)
-                        ),
-                        13,
-                    )
-                    .color(t.muted),
+                    column![
+                        row![
+                            t.label(selected_info.display_name, 13).width(Fill),
+                            t.badge(tier_label, t.gold),
+                        ]
+                        .spacing(8)
+                        .align_y(Center),
+                        t.body(wizard::provider_notes(selected_info), 13)
+                            .color(t.muted),
+                    ]
+                    .spacing(6),
                     t.inset,
                     t.line,
                 )
@@ -176,9 +182,18 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
     }
 
     let deps = s.check.as_ref().map(|c| &c.report.dependencies);
+    let show_gpu_help = deps.is_some_and(|d| d.multi_gpu_detected)
+        || p.dri_prime.is_some()
+        || p.dxvk_device_filter.is_some();
+    let mut heading = row![t.heading("Graphics & display", 16)]
+        .spacing(8)
+        .align_y(Center);
+    if show_gpu_help {
+        heading = heading.push(help_icon(t, HelpTopic::GpuSelection, s.expanded_help));
+    }
     let mut graphics = column![
-        t.heading("Graphics & display", 16),
-        t.switch(
+        heading,
+        t.switch_with_help(
             "Gamescope (1280 × 800)",
             match deps {
                 Some(d) if d.gamescope.is_some() => "Available",
@@ -186,15 +201,15 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 None => "Availability unknown",
             },
             p.use_gamescope,
-            idle.then_some(Message::Gamescope)
-        ),
-        notice_with_help(t,
-            "Gamescope keeps window scaling predictable on Steam Deck. Desktop users can turn it off for native resolution.",
-            t.gold,
-            HelpTopic::Gamescope,
-            s.expanded_help,
+            idle.then_some(Message::Gamescope),
+            help_icon(t, HelpTopic::Gamescope, s.expanded_help),
         ),
     ]
+    .extend(expanded_help_panel(
+        t,
+        HelpTopic::Gamescope,
+        s.expanded_help,
+    ))
     .spacing(12);
     if let Some(deps) = deps {
         let mut gpu_chips = row![].spacing(8);
@@ -222,14 +237,13 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         if !deps.gpus.is_empty() {
             graphics = graphics.push(gpu_chips.wrap());
         }
-        if deps.multi_gpu_detected || p.dri_prime.is_some() || p.dxvk_device_filter.is_some() {
-            graphics = graphics.push(notice_with_help(t,
-                "Choose a graphics card above or leave both fields blank to use the system default.",
-                t.gold,
-                HelpTopic::GpuSelection,
-                s.expanded_help,
-            ));
-        }
+    }
+    if show_gpu_help {
+        graphics = graphics.extend(expanded_help_panel(
+            t,
+            HelpTopic::GpuSelection,
+            s.expanded_help,
+        ));
     }
     for (field_label, hint, value, change) in [
         (
@@ -264,19 +278,45 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         );
     }
 
+    let advanced_toggle = button(
+        row![
+            icons::icon(
+                if s.advanced {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                if s.advanced { t.gold } else { t.muted },
+                16,
+            ),
+            column![
+                t.heading("Advanced / Compatibility", 15),
+                t.body(
+                    "Engine versions, Proton troubleshooting, snapshots, and typography.",
+                    13,
+                )
+                .color(t.muted),
+            ]
+            .spacing(2)
+            .width(Fill),
+            t.badge(
+                if s.advanced { "Expanded" } else { "Show" },
+                if s.advanced { t.gold } else { t.subtle },
+            ),
+        ]
+        .spacing(12)
+        .align_y(Center),
+    )
+    .padding([12, 16])
+    .width(Fill)
+    .on_press_maybe(idle.then_some(Message::Advanced))
+    .style(move |_, status| t.action_style(status, false));
+
     let mut body = column![
         t.card(general),
         appearance(s),
         t.card(graphics),
-        t.action(
-            if s.advanced {
-                "Hide Advanced"
-            } else {
-                "Advanced / Compatibility"
-            },
-            idle.then_some(Message::Advanced),
-            false
-        )
+        advanced_toggle
     ]
     .spacing(16);
     if s.advanced {
@@ -291,8 +331,8 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
     let idle = !s.busy();
     let mut themes = row![].spacing(8).width(Fill);
     for preset in ALL_THEMES {
-        themes = themes.push(t.chip(
-            theme_label(preset),
+        themes = themes.push(t.theme_chip(
+            preset,
             p.ui_theme == preset,
             idle.then_some(Message::Theme(preset)),
         ));
@@ -303,6 +343,14 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
             frame_label(frame),
             p.ui_frame == frame,
             idle.then_some(Message::WindowFrame(frame)),
+        ));
+    }
+    let mut scales = row![].spacing(4);
+    for scale in UiScale::ALL {
+        scales = scales.push(t.segmented_tab(
+            scale.label(),
+            p.ui_scale == scale,
+            idle.then_some(Message::Scale(scale)),
         ));
     }
     let pixel_detail: std::borrow::Cow<'_, str> = if p.ui_pixel_font {
@@ -321,9 +369,12 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
         column![
             t.heading("Appearance & theme", 16),
             column![
-                row![title("Theme"), themes.wrap()]
-                    .spacing(12)
-                    .align_y(Center),
+                row![
+                    container(title("Theme")).padding(Padding::new(0.).top(7)),
+                    themes.wrap()
+                ]
+                .spacing(12)
+                .align_y(Top),
                 row![
                     iced::widget::space().width(120),
                     t.body(theme_summary(p.ui_theme), 13).color(t.muted)
@@ -331,6 +382,21 @@ fn appearance(s: &Setup) -> Element<'_, Message> {
                 .spacing(12)
             ]
             .spacing(8),
+            column![
+                row![title("UI scale"), t.segmented_bar(scales)]
+                    .spacing(12)
+                    .align_y(Center),
+                row![
+                    iced::widget::space().width(120),
+                    t.body(
+                        "Applies live across the launcher. Shortcuts: Ctrl +, Ctrl −, and Ctrl 0.",
+                        12,
+                    )
+                    .color(t.muted)
+                ]
+                .spacing(12)
+            ]
+            .spacing(6),
             row![title("Window frame"), frames]
                 .spacing(12)
                 .align_y(Center),
@@ -372,12 +438,10 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
         .spacing(8)
         .wrap(),
         t.subtle_divider(),
-        t.heading("Compatibility engine versions", 16),
-        notice_with_help(t,
-            "Create a metadata snapshot before switching versions — newer engines can alter compatibility files.",
-            t.amber,
+        with_help(
+            s,
             HelpTopic::MetadataSnapshots,
-            s.expanded_help,
+            t.heading("Compatibility engine versions", 16)
         ),
     ]
     .spacing(12);
@@ -424,42 +488,29 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
                     ]
                     .contains(&Some(&release.id));
                     let installed = state.installed.contains_key(&release.id);
-                    let (status_label, status_color) = if active {
-                        ("Active", t.green)
-                    } else if installed {
-                        ("Installed", t.subtle)
+                    let mut release_row = row![t.label(release.id, 13).width(Fill)]
+                        .align_y(Center)
+                        .spacing(8);
+                    if active {
+                        release_row = release_row.push(t.badge("Active", t.green));
                     } else {
-                        ("Available", t.subtle)
-                    };
-                    let btn_label = if active {
-                        "Active"
-                    } else if installed {
-                        "Activate"
-                    } else {
-                        "Install & activate"
-                    };
+                        if installed {
+                            release_row = release_row.push(t.badge("Installed", t.subtle));
+                        }
+                        release_row = release_row.push(t.chip(
+                            if installed {
+                                "Activate"
+                            } else {
+                                "Install & activate"
+                            },
+                            false,
+                            s.start(Job::Runtime(i)),
+                        ));
+                    }
                     engine = engine.push(
-                        t.panel(
-                            row![
-                                t.label(release.id, 13).width(Fill),
-                                t.badge(status_label, status_color),
-                                t.chip(
-                                    btn_label,
-                                    active,
-                                    if active {
-                                        None
-                                    } else {
-                                        s.start(Job::Runtime(i))
-                                    }
-                                )
-                            ]
-                            .align_y(Center)
-                            .spacing(8),
-                            t.inset,
-                            t.line,
-                        )
-                        .padding([8, 12])
-                        .width(Fill),
+                        t.panel(release_row, t.inset, t.line)
+                            .padding([8, 12])
+                            .width(Fill),
                     );
                 }
                 if state.previous_proton_id.is_some() {
@@ -472,10 +523,17 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
             }
             Err(e) => engine = engine.push(t.body(e.message(), 13).color(t.amber)),
         }
-        for build in &check.report.umu_caps.proton_builds {
+        if !check.report.umu_caps.proton_builds.is_empty() {
+            let mut builds = row![].spacing(8);
+            for build in &check.report.umu_caps.proton_builds {
+                builds = builds.push(t.badge(&build.name, t.subtle));
+            }
             engine = engine.push(
-                t.body(format!("Discovered · {}", build.name), 13)
-                    .color(t.muted),
+                column![
+                    t.label("Discovered on this system", 13).color(t.muted),
+                    builds.wrap()
+                ]
+                .spacing(6),
             );
         }
         match &check.snapshots {
@@ -546,12 +604,10 @@ fn advanced(s: &Setup) -> Element<'_, Message> {
         t.card(engine),
         t.card(
             column![
-                t.heading("Proton troubleshooting", 16),
-                notice_with_help(t,
-                    "Leave these off during normal play unless diagnosing a controller, launch, or graphics issue.",
-                    t.gold,
+                with_help(
+                    s,
                     HelpTopic::ProtonTroubleshooting,
-                    s.expanded_help,
+                    t.heading("Proton troubleshooting", 16)
                 ),
                 t.switch(
                     "Disable Xalia",

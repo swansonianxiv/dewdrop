@@ -47,7 +47,7 @@ impl Preview {
 pub fn view(s: &Setup) -> Element<'_, Message> {
     let t = s.style();
     let tab = |name, format| {
-        t.chip(
+        t.segmented_tab(
             name,
             s.format == format,
             (!s.busy()).then_some(Message::Format(format)),
@@ -75,8 +75,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 true,
             ),
             space().width(Fill),
-            tab("Text", Format::Text),
-            tab("JSON", Format::Json),
+            t.segmented_bar(row![tab("Text", Format::Text), tab("JSON", Format::Json)].spacing(4)),
             t.action(
                 "Save Report…",
                 s.allowed(Job::Export)
@@ -85,7 +84,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             )
         ]
         .align_y(Center)
-        .spacing(8)
+        .spacing(10)
     ]
     .spacing(16);
 
@@ -96,20 +95,26 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             Format::Json => "JSON",
         };
         let line_count = contents.lines().count();
-        body = body
-            .push(
-                t.mono(format!("Preview — {fmt_name} ({line_count} lines)"), 12)
-                    .color(t.muted),
-            )
-            .push(
-                t.panel(
-                    t.mono(contents, 13).wrapping(text::Wrapping::WordOrGlyph),
-                    t.inset,
-                    t.line,
-                )
-                .padding(16)
-                .width(Fill),
-            );
+        body = body.push(
+            t.card(
+                column![
+                    row![
+                        t.heading("Report preview", 16).width(Fill),
+                        t.badge(format!("{fmt_name} · {line_count} lines"), t.gold),
+                    ]
+                    .spacing(12)
+                    .align_y(Center),
+                    t.panel(
+                        t.mono(contents, 13).wrapping(text::Wrapping::WordOrGlyph),
+                        t.inset,
+                        t.line,
+                    )
+                    .padding(14)
+                    .width(Fill),
+                ]
+                .spacing(12),
+            ),
+        );
     } else {
         let bullet_list = |title, kind, tint, items: &[&str]| {
             let mut col = column![
@@ -156,7 +161,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                     .spacing(24),
                     t.subtle_divider(),
                     t.body(
-                        "Click Generate Preview above to review the exact report before saving",
+                        "Click Generate Preview above to review the exact report before saving.",
                         13
                     )
                     .color(t.muted),

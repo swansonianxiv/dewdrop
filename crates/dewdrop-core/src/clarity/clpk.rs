@@ -60,7 +60,10 @@ enum BuildTime {
 }
 
 pub fn inspect_clpk(path: &Path) -> Result<ClpkInspection> {
-    let file = open_regular(path)?;
+    inspect_file(path, open_regular(path)?)
+}
+
+pub(super) fn inspect_file(path: &Path, file: std::fs::File) -> Result<ClpkInspection> {
     if file.metadata()?.len() > MAX_PACK_BYTES {
         return Err(CoreError::ArchiveLimitExceeded("CLPK bytes"));
     }

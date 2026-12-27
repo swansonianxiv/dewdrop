@@ -55,6 +55,7 @@ jobs:
           mkdir -p "$STAGE"
           install -m 0755 target/release/dewdrop-gui target/release/dewdrop-cli "$STAGE/"
           install -m 0644 LICENSE README.md "$STAGE/"
+          install -m 0644 crates/dewdrop-gui/assets/fonts/DotGothic16-OFL.txt "$STAGE/DotGothic16-OFL.txt"
           install -m 0644 packaging/README.md "$STAGE/INSTALL.md"
           install -m 0644 packaging/dewdrop.desktop "$STAGE/dewdrop.desktop"
           install -m 0644 assets/icon.svg "$STAGE/dewdrop.svg"

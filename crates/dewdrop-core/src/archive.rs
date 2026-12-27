@@ -175,6 +175,29 @@ fn write_file(
     Ok(())
 }
 
+// zip indexes by raw name, so duplicates can hide earlier records. Require
+// contiguous central headers (46 fixed bytes plus name, extra and comment).
+pub(crate) fn advance_zip_central_header(
+    offset: &mut u64,
+    actual: u64,
+    invalid: impl FnOnce() -> CoreError,
+    read_lengths: impl FnOnce(u64, &mut [u8; 6]) -> Result<()>,
+) -> Result<()> {
+    if actual != *offset {
+        return Err(invalid());
+    }
+    let mut lengths = [0; 6];
+    read_lengths(actual + 28, &mut lengths)?;
+    *offset += 46
+        + lengths
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u64::from(u16::from_le_bytes(*b)))
+            .sum::<u64>();
+    Ok(())
+}
+
 fn extract_zip(input: File, root: &Path, limits: ArchiveLimits) -> Result<()> {
     let mut zip = ZipArchive::new(BufReader::new(&input))?;
     if zip.len() > limits.max_entries {
@@ -185,20 +208,12 @@ fn extract_zip(input: File, root: &Path, limits: ArchiveLimits) -> Result<()> {
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
         let invalid = || CoreError::UnsafeArchiveEntry(entry.name().into());
-        // zip indexes by raw name, so a duplicate can hide an earlier record.
-        // Require contiguous central headers (46 fixed bytes + name, extra and comment).
-        if entry.central_header_start() != offset {
-            return Err(invalid());
-        }
-        let mut lengths = [0; 6];
-        input.read_exact_at(&mut lengths, offset + 28)?;
-        offset += 46
-            + lengths
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| u16::from_le_bytes(*b) as u64)
-                .sum::<u64>();
+        advance_zip_central_header(
+            &mut offset,
+            entry.central_header_start(),
+            invalid,
+            |at, lengths| Ok(input.read_exact_at(lengths, at)?),
+        )?;
 
         let name = entry.enclosed_name().ok_or_else(invalid)?;
         // enclosed_name can discard a leading root or normalize internal '..'.

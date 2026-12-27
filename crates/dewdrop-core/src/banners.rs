@@ -4,11 +4,11 @@ use std::{
     collections::HashSet,
     path::PathBuf,
     process::{Command, Stdio},
-    time::Duration,
 };
 
-use reqwest::{Client, Url, redirect};
+use reqwest::Url;
 
+use crate::http::{Client, Size};
 use crate::{
     CoreError, Result,
     host_env::{apply_scrubbed_env, find_in_path},
@@ -238,65 +238,24 @@ fn looks_like_supported_image(bytes: &[u8]) -> bool {
         || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
 }
 
-async fn read_capped(
-    client: &Client,
-    url: &str,
-    max_bytes: usize,
-    policy: Policy,
-    allowed_hosts: &[&str],
-) -> Result<Vec<u8>> {
-    let parsed = Url::parse(url)
-        .ok()
-        .filter(|u| policy.allows_host(u, allowed_hosts))
-        .ok_or(CoreError::InvalidDownloadUrl)?;
-    let transport = |e: reqwest::Error| CoreError::Download(e.without_url());
-    let mut response = client
-        .get(parsed)
-        .send()
-        .await
-        .map_err(transport)?
-        .error_for_status()
-        .map_err(transport)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(CoreError::InvalidDownloadUrl);
-    }
-    if response
-        .content_length()
-        .is_some_and(|len| len > max_bytes as u64)
-    {
-        return Err(CoreError::DownloadSize(max_bytes as u64));
-    }
-    let mut buf = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if buf.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(CoreError::DownloadSize(max_bytes as u64));
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    Ok(buf)
+fn build_client(policy: Policy, allowed_hosts: &'static [&'static str]) -> Result<Client> {
+    Client::new(
+        10,
+        15,
+        5,
+        move |url| policy.allows_host(url, allowed_hosts),
+        CoreError::Download,
+    )
 }
 
-fn build_client(policy: Policy, allowed_hosts: &'static [&'static str]) -> Result<Client> {
-    let transport = |e: reqwest::Error| CoreError::Download(e.without_url());
-    let builder = Client::builder()
-        .user_agent(concat!("Dewdrop/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(15))
-        .referer(false)
-        .redirect(redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() <= 5 && policy.allows_host(attempt.url(), allowed_hosts) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }));
-    #[cfg(test)]
-    let builder = if matches!(policy, Policy::Loopback) {
-        builder.no_proxy()
-    } else {
-        builder
-    };
-    builder.build().map_err(transport)
+async fn read_capped(client: &Client, url: &str, max_bytes: usize) -> Result<Vec<u8>> {
+    let limit = max_bytes as u64;
+    client
+        .download_to_vec(
+            client.get(url)?,
+            Size::AtMost(limit, CoreError::DownloadSize(limit)),
+        )
+        .await
 }
 
 pub async fn fetch_hiroba_banners() -> Result<Vec<LoadedBanner>> {
@@ -305,43 +264,38 @@ pub async fn fetch_hiroba_banners() -> Result<Vec<LoadedBanner>> {
 
 async fn fetch_hiroba_banners_with(page_url: &str, policy: Policy) -> Result<Vec<LoadedBanner>> {
     let html_client = build_client(policy, ALLOWED_LINK_HOSTS)?;
-    let html_bytes = read_capped(
-        &html_client,
-        page_url,
-        MAX_HTML_BYTES,
-        policy,
-        ALLOWED_LINK_HOSTS,
-    )
-    .await?;
+    let html_bytes = read_capped(&html_client, page_url, MAX_HTML_BYTES).await?;
     let html = String::from_utf8_lossy(&html_bytes);
     let items = parse_hiroba_banners_with(&html, policy);
     if items.is_empty() {
         return Ok(Vec::new());
     }
     let image_client = build_client(policy, ALLOWED_IMAGE_HOSTS)?;
-    let mut loaded = Vec::with_capacity(items.len());
-    for item in items {
-        let Ok(bytes) = read_capped(
-            &image_client,
-            &item.image_url,
-            MAX_IMAGE_BYTES,
-            policy,
-            ALLOWED_IMAGE_HOSTS,
-        )
-        .await
-        else {
-            continue;
-        };
-        if !looks_like_supported_image(&bytes) {
-            continue;
-        }
-        loaded.push(LoadedBanner {
-            title: item.title,
-            link_url: item.link_url,
-            image_bytes: bytes,
+    // Parsing caps the number of slides at MAX_BANNERS.
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut loaded = vec![None; items.len()];
+    for (index, item) in items.into_iter().enumerate() {
+        let client = image_client.clone();
+        tasks.spawn(async move {
+            let bytes = read_capped(&client, &item.image_url, MAX_IMAGE_BYTES)
+                .await
+                .ok()?;
+            looks_like_supported_image(&bytes).then_some((
+                index,
+                LoadedBanner {
+                    title: item.title,
+                    link_url: item.link_url,
+                    image_bytes: bytes,
+                },
+            ))
         });
     }
-    Ok(loaded)
+    while let Some(result) = tasks.join_next().await {
+        if let Ok(Some((index, banner))) = result {
+            loaded[index] = Some(banner);
+        }
+    }
+    Ok(loaded.into_iter().flatten().collect())
 }
 
 pub fn open_banner_url(url: &str) -> Result<()> {
@@ -442,57 +396,60 @@ mod tests {
             r#"<div id="topBanner"><ul class="slides">
                 <li><a href="http://{addr}/sc/topics/1"><img src="http://{addr}/rotationbanner/ok.jpg" alt="イベント開催！" /></a></li>
                 <li><a href="http://{addr}/sc/topics/2"><img src="http://{addr}/rotationbanner/bad.jpg" alt="bad" /></a></li>
+                <li><a href="http://{addr}/sc/topics/4"><img src="http://{addr}/rotationbanner/last.jpg" alt="last" /></a></li>
                 <li><a href="http://{addr}/sc/topics/3"><img src="http://{addr}/rotationbanner/big.jpg" alt="big" /></a></li>
             </ul></div>"#
         );
         let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10].to_vec();
         let jpeg_resp = jpeg.clone();
-        std::thread::spawn(move || {
-            for _ in 0..4 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut req = [0u8; 2048];
-                let n = stream.read(&mut req).unwrap();
-                let line = String::from_utf8_lossy(&req[..n]);
-                if line.starts_with("GET /sc/ ") {
-                    let body = html.as_bytes();
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    )
-                    .unwrap();
-                    stream.write_all(body).unwrap();
-                } else if line.starts_with("GET /rotationbanner/ok.jpg ") {
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        jpeg_resp.len()
-                    )
-                    .unwrap();
-                    stream.write_all(&jpeg_resp).unwrap();
-                } else if line.starts_with("GET /rotationbanner/bad.jpg ") {
-                    let body = b"not an image";
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    )
-                    .unwrap();
-                    stream.write_all(body).unwrap();
-                } else {
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        MAX_IMAGE_BYTES + 1
-                    )
-                    .unwrap();
+        let server = std::thread::spawn(move || {
+            // Hold the first slide until the later slide has been requested and served.
+            let (sent, received) = std::sync::mpsc::channel();
+            let mut received = Some(received);
+            std::thread::scope(|scope| {
+                for _ in 0..5 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut req = [0u8; 2048];
+                    let n = stream.read(&mut req).unwrap();
+                    let line = String::from_utf8_lossy(&req[..n]);
+                    let path = line.split_whitespace().nth(1).unwrap();
+                    let body: &[u8] = match path {
+                        "/sc/" => html.as_bytes(),
+                        "/rotationbanner/ok.jpg" | "/rotationbanner/last.jpg" => &jpeg_resp,
+                        "/rotationbanner/bad.jpg" => b"not an image",
+                        _ => &[],
+                    };
+                    let wait = (path == "/rotationbanner/ok.jpg").then(|| received.take().unwrap());
+                    let notify = (path == "/rotationbanner/last.jpg").then(|| sent.clone());
+                    scope.spawn(move || {
+                        if let Some(wait) = wait {
+                            wait.recv_timeout(std::time::Duration::from_secs(5))
+                                .unwrap();
+                        }
+                        let len = if body.is_empty() {
+                            MAX_IMAGE_BYTES + 1
+                        } else {
+                            body.len()
+                        };
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+                        )
+                        .unwrap();
+                        stream.write_all(body).unwrap();
+                        if let Some(notify) = notify {
+                            notify.send(()).unwrap();
+                        }
+                    });
                 }
-            }
+            });
         });
         let loaded = fetch_hiroba_banners_with(&format!("http://{addr}/sc/"), Policy::Loopback)
             .await
             .unwrap();
-        assert_eq!(loaded.len(), 1);
+        server.join().unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[1].title, "last");
         assert_eq!(loaded[0].title, "イベント開催！");
         assert_eq!(loaded[0].image_bytes, jpeg);
     }

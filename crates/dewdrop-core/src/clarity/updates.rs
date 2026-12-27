@@ -1,10 +1,10 @@
 //! Read-only release metadata. Asset URLs never determine download destinations.
-use std::time::Duration;
 
-use reqwest::{Client, Url, header::ACCEPT, redirect};
+use reqwest::{Url, header::ACCEPT};
 use serde::{Deserialize, Serialize};
 
 use super::{ClarityStatus, ENGLISH_PACK_FILE};
+use crate::http::{Client, Size};
 use crate::{CoreError, Result};
 
 pub const CLARITY_RELEASES_API_URL: &str =
@@ -65,59 +65,25 @@ pub async fn fetch_latest_clarity_release() -> Result<ClarityUpstreamRelease> {
 }
 
 async fn fetch(url: &str, policy: Policy) -> Result<ClarityUpstreamRelease> {
-    let url = Url::parse(url)
-        .ok()
-        .filter(|url| policy.allows(url))
-        .ok_or(CoreError::InvalidDownloadUrl)?;
-    let transport = |e: reqwest::Error| CoreError::ClarityDownload(e.without_url());
-    let builder = Client::builder()
-        .user_agent(concat!("Dewdrop/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(15))
-        .referer(false)
-        .redirect(redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() <= 3 && policy.allows(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }));
-    #[cfg(test)]
-    let builder = if matches!(policy, Policy::Loopback) {
-        builder.no_proxy()
-    } else {
-        builder
-    };
-    let mut response = builder
-        .build()
-        .map_err(transport)?
-        .get(url)
-        .header(ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(transport)?
-        .error_for_status()
-        .map_err(transport)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(CoreError::InvalidDownloadUrl);
-    }
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_RELEASE_JSON_BYTES as u64)
-    {
-        return Err(CoreError::ArchiveLimitExceeded(
-            "Clarity release JSON bytes",
-        ));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if chunk.len() > MAX_RELEASE_JSON_BYTES - bytes.len() {
-            return Err(CoreError::ArchiveLimitExceeded(
-                "Clarity release JSON bytes",
-            ));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let client = Client::new(
+        10,
+        15,
+        3,
+        move |url| policy.allows(url),
+        CoreError::ClarityDownload,
+    )?;
+    let request = client
+        .get(url)?
+        .header(ACCEPT, "application/vnd.github+json");
+    let bytes = client
+        .download_to_vec(
+            request,
+            Size::AtMost(
+                MAX_RELEASE_JSON_BYTES as u64,
+                CoreError::ArchiveLimitExceeded("Clarity release JSON bytes"),
+            ),
+        )
+        .await?;
     parse_clarity_release_json(&bytes)
 }
 

@@ -1,10 +1,12 @@
 //! Host checks describe system Wine. Proton can supply its own media stack.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
 use crate::{
-    CoreError, Result,
     host_env::find_in_path,
     runtime::{ProcessRunner, SpawnSpec},
 };
@@ -127,11 +129,22 @@ pub fn collect_dependencies(
     let ja_jp_locale = probe("locale", &["-a"]).is_some_and(|out| {
         out.status_code == Some(0) && parse_locale_list(&String::from_utf8_lossy(&out.stdout))
     });
-    let mut gstreamer = GStreamerReport::default();
+    let output = probe("gst-inspect-1.0", &[]);
+    let mut gstreamer = GStreamerReport {
+        inspector_found: output.is_some(),
+        ..Default::default()
+    };
+    let listing = output
+        .as_ref()
+        .filter(|out| out.status_code == Some(0))
+        .map(|out| String::from_utf8_lossy(&out.stdout))
+        .unwrap_or_default();
+    let elements: HashSet<_> = listing
+        .lines()
+        .filter_map(|line| line.split(':').nth(1).map(str::trim))
+        .collect();
     for &element in REQUIRED_GSTREAMER_ELEMENTS {
-        let output = probe("gst-inspect-1.0", &[element]);
-        gstreamer.inspector_found |= output.is_some();
-        if output.is_some_and(|out| out.status_code == Some(0)) {
+        if elements.contains(element) {
             gstreamer.present.push(element.into());
         } else {
             gstreamer.missing.push(element.into());
@@ -192,38 +205,6 @@ pub fn collect_dependencies(
     }
 }
 
-pub fn build_winetricks_font_spec(
-    winetricks: &Path,
-    prefix_dir: &Path,
-    wine_bin: Option<&Path>,
-    winearch: Option<&str>,
-) -> Result<SpawnSpec> {
-    let path_value = |path: &Path| {
-        path.to_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| CoreError::InvalidPath(path.into()))
-    };
-    if !prefix_dir.is_absolute() {
-        return Err(CoreError::InvalidLaunch("expected an absolute prefix path"));
-    }
-    let mut spec = SpawnSpec {
-        program: winetricks.into(),
-        args: vec!["-q".into(), "fakejapanese_ipamona".into()],
-        scrub_appimage_env: true,
-        ..Default::default()
-    };
-    spec.env
-        .insert("WINEPREFIX".into(), path_value(prefix_dir)?);
-    if let Some(wine) = wine_bin {
-        spec.env.insert("WINE".into(), path_value(wine)?);
-    }
-    if let Some(arch) = winearch {
-        spec.env.insert("WINEARCH".into(), arch.into());
-    }
-    Ok(spec)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,12 +244,10 @@ mod tests {
             .outputs
             .borrow_mut()
             .push_back(output(0, "ja_JP.utf8"));
-        for &elem in REQUIRED_GSTREAMER_ELEMENTS {
-            runner
-                .outputs
-                .borrow_mut()
-                .push_back(output(i32::from(elem == "avdec_wmv3"), ""));
-        }
+        runner.outputs.borrow_mut().push_back(output(0,
+            "asf:  asfdemux: demux\nlibav: avdec_wmav2: audio\nvideo: videoconvert: convert\n\
+             audio: audioconvert: avdec_wmv3\naudio: audioresample: resample\navdec_wmv3: other: decoder"
+        ));
         runner.outputs.borrow_mut().push_back(output(
             0,
             "00:01.0 VGA compatible controller: A\n00:02.0 Display controller: B",
@@ -281,12 +260,28 @@ mod tests {
         let calls = runner.calls.borrow();
         assert!(calls.iter().all(|c| c.scrub_appimage_env));
         assert_eq!(calls[0].args, ["-a"]);
-        for (call, elem) in calls[1..].iter().zip(REQUIRED_GSTREAMER_ELEMENTS) {
-            assert_eq!(call.program, Path::new("gst-inspect-1.0"));
-            assert_eq!(call.args, [*elem]);
-            assert_eq!(call.env["XDG_CACHE_HOME"], "/dev/null");
-        }
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1].program, Path::new("gst-inspect-1.0"));
+        assert!(calls[1].args.is_empty());
+        assert_eq!(calls[1].env["XDG_CACHE_HOME"], "/dev/null");
         assert_eq!(calls.last().unwrap().program, Path::new("lspci"));
+    }
+
+    #[test]
+    fn failed_inspector_discounts_partial_output() {
+        let runner = FakeProcessRunner::default();
+        runner.outputs.borrow_mut().extend([
+            Ok(ProcessOutput::default()),
+            Ok(ProcessOutput {
+                status_code: Some(1),
+                stdout: b"asf: asfdemux: demux".to_vec(),
+                ..Default::default()
+            }),
+            Ok(ProcessOutput::default()),
+        ]);
+        let report = collect_dependencies(Path::new("/"), &runner);
+        assert!(report.gstreamer.inspector_found);
+        assert_eq!(report.gstreamer.missing, REQUIRED_GSTREAMER_ELEMENTS);
     }
 
     #[test]
@@ -295,7 +290,7 @@ mod tests {
         runner
             .outputs
             .borrow_mut()
-            .extend((0..8).map(|_| Err(CoreError::Io(std::io::ErrorKind::NotFound.into()))));
+            .extend((0..3).map(|_| Err(crate::CoreError::Io(std::io::ErrorKind::NotFound.into()))));
         let report = collect_dependencies(Path::new("/"), &runner);
         assert!(!report.gstreamer.inspector_found && !report.ja_jp_locale);
         assert_eq!(report.gstreamer.missing, REQUIRED_GSTREAMER_ELEMENTS);
@@ -313,32 +308,5 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         assert!(available_disk_bytes(&tmp.path().join("missing/child")).is_some());
         assert!(!tmp.path().join("missing").exists());
-    }
-
-    #[test]
-    fn font_command_preserves_literal_paths() {
-        let prefix = Path::new("/path with $spaces");
-        let exe = Path::new("/usr/bin/winetricks");
-        let spec = build_winetricks_font_spec(
-            exe,
-            prefix,
-            Some(Path::new("/opt/bin/wine")),
-            Some("wow64"),
-        )
-        .unwrap();
-        assert_eq!(spec.program, exe);
-        assert!(spec.scrub_appimage_env);
-        assert_eq!(spec.args, ["-q", "fakejapanese_ipamona"]);
-        assert_eq!(spec.env["WINEPREFIX"], "/path with $spaces");
-        assert_eq!(spec.env["WINE"], "/opt/bin/wine");
-        assert_eq!(spec.env["WINEARCH"], "wow64");
-        assert_eq!(
-            build_winetricks_font_spec(exe, prefix, None, None)
-                .unwrap()
-                .env
-                .len(),
-            1
-        );
-        assert!(build_winetricks_font_spec(exe, Path::new("relative"), None, None).is_err());
     }
 }

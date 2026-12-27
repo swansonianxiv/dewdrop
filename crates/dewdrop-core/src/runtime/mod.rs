@@ -13,11 +13,67 @@ use std::{
 };
 
 pub use crate::config::BackendKind;
-use crate::{CoreError, Result, host_env};
+use crate::{CoreError, Result, config::ProfileConfig, host_env};
 pub use catalog::{RuntimeCatalog, RuntimeChannelStatus, RuntimeProvider, RuntimeRelease};
 pub use installer::{InstalledRuntime, RuntimeInstaller, RuntimeState};
 pub use umu::{DiscoveredProton, ProtonSource, UmuProtonBackend};
 pub use wine::{SystemWineBackend, WineWow64Mode};
+
+/// Resolve the selected runtime without silently switching away from a missing pin.
+pub fn resolve_backend(
+    profile: &ProfileConfig,
+    state: Option<&RuntimeState>,
+    runner: &dyn ProcessRunner,
+) -> Result<Box<dyn CompatibilityBackend>> {
+    let unavailable = || CoreError::InvalidRuntime("compatibility engine unavailable".into());
+    let valid = |path: &Path| {
+        path.is_absolute() && !crate::paths::is_protected_path(path, false) && path.is_file()
+    };
+    match profile.backend {
+        BackendKind::SystemWine => {
+            let wine = match &profile.wine_path {
+                Some(path) if valid(path) => {
+                    SystemWineBackend::from_executable(path.clone(), runner)
+                }
+                Some(_) => return Err(unavailable()),
+                None => SystemWineBackend::discover(runner).ok_or_else(unavailable)?,
+            };
+            Ok(Box::new(wine))
+        }
+        BackendKind::UmuProton => {
+            let state = state.ok_or_else(unavailable)?;
+            let root = |id: &str| {
+                state
+                    .installed
+                    .get(id)
+                    .map(|r| &r.root)
+                    .ok_or_else(unavailable)
+            };
+            let umu_run = match &state.active_umu_id {
+                Some(id) => root(id)?.join("umu-run"),
+                None => host_env::find_in_path("umu-run", &[]).ok_or_else(unavailable)?,
+            };
+            let proton_path = match (&profile.proton_path, &state.active_proton_id) {
+                (Some(path), _) => path.clone(),
+                (None, Some(id)) => root(id)?.clone(),
+                (None, None) => {
+                    umu::discover_proton_installations(&[])
+                        .into_iter()
+                        .next()
+                        .ok_or_else(unavailable)?
+                        .path
+                }
+            };
+            if !valid(&umu_run) || !valid(&proton_path.join("proton")) {
+                return Err(unavailable());
+            }
+            Ok(Box::new(UmuProtonBackend {
+                umu_run,
+                proton_path,
+            }))
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpawnSpec {
@@ -279,6 +335,140 @@ fn launch_spec(program: &Path, req: &LaunchRequest) -> Result<SpawnSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_wine_uses_its_own_layout_and_tolerates_failed_probes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut profile = test_profile(root);
+        profile.backend = BackendKind::SystemWine;
+        let wine = root.join("bin/wine");
+        for dir in ["bin", "lib64/wine/x86_64-unix", "lib32/wine/i386-unix"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(&wine, []).unwrap();
+        profile.wine_path = Some(wine.clone());
+        for (version, arch) in [
+            (Some("wine-11.1"), "wow64"),
+            (Some("wine-10.0"), "win64"),
+            (None, "win64"),
+        ] {
+            let runner = FakeProcessRunner::default();
+            runner.outputs.borrow_mut().push_back(Ok(ProcessOutput {
+                status_code: version.map(|_| 0),
+                stdout: version.unwrap_or_default().as_bytes().to_vec(),
+                ..Default::default()
+            }));
+            let backend = resolve_backend(&profile, None, &runner).unwrap();
+            let spec = backend.build_launch_spec(&test_request(root)).unwrap();
+            assert_eq!(runner.calls.borrow()[0].program, wine);
+            assert_eq!(runner.calls.borrow()[0].args, ["--version"]);
+            assert_eq!(spec.program, wine);
+            assert_eq!(spec.env["WINEARCH"], arch);
+        }
+    }
+
+    fn test_profile(root: &Path) -> ProfileConfig {
+        let paths = crate::paths::AppPaths::from_roots(root, root, root, root).unwrap();
+        crate::config::AppConfig::new(&paths)
+            .unwrap()
+            .profiles
+            .remove("default")
+            .unwrap()
+    }
+
+    fn test_request(root: &Path) -> LaunchRequest {
+        LaunchRequest {
+            prefix_dir: root.into(),
+            executable: root.join("test.exe"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn managed_and_system_umu_resolution() {
+        use std::os::unix::fs::PermissionsExt;
+        // Isolate PATH from parallel tests and the host's installed launchers.
+        const CHILD: &str = "DEWDROP_TEST_SYSTEM_UMU";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(path);
+            let mut profile = test_profile(&root);
+            profile.backend = BackendKind::UmuProton;
+            let backend = resolve_backend(
+                &profile,
+                Some(&RuntimeState::default()),
+                &FakeProcessRunner::default(),
+            )
+            .unwrap();
+            let spec = backend.build_launch_spec(&test_request(&root)).unwrap();
+            assert_eq!(spec.program, root.join("umu-run"));
+            assert!(Path::new(&spec.env["PROTONPATH"]).join("proton").is_file());
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_owned();
+        let system = root.join("umu-run");
+        std::fs::write(&system, []).unwrap();
+        std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let steam = root.join(".local/share/Steam/compatibilitytools.d/test");
+        std::fs::create_dir_all(steam.join("files/bin")).unwrap();
+        std::fs::write(steam.join("files/bin/wine"), []).unwrap();
+        std::fs::write(steam.join("proton"), []).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime::tests::managed_and_system_umu_resolution",
+            ])
+            .env(CHILD, &root)
+            .env("PATH", &root)
+            .env("HOME", &root)
+            .env("XDG_DATA_HOME", &root)
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+
+        let mut profile = test_profile(&root);
+        profile.backend = BackendKind::UmuProton;
+        let runner = FakeProcessRunner::default();
+        let mut state = RuntimeState::default();
+        std::fs::write(root.join("proton"), []).unwrap();
+        profile.proton_path = Some(root.clone());
+        let spec = |profile: &ProfileConfig, state: &RuntimeState| {
+            resolve_backend(profile, Some(state), &runner)
+                .and_then(|backend| backend.build_launch_spec(&test_request(&root)))
+        };
+        for (id, provider, name) in [
+            ("umu", RuntimeProvider::UmuZipapp, "umu-run"),
+            ("build", RuntimeProvider::GeProton, "proton"),
+        ] {
+            let dir = root.join(id);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(name), []).unwrap();
+            state.installed.insert(
+                id.into(),
+                InstalledRuntime {
+                    id: id.into(),
+                    provider,
+                    root: dir,
+                    version: None,
+                    required_steamrt_appid: None,
+                    installed_at: chrono::Utc::now(),
+                },
+            );
+        }
+        state.active_umu_id = Some("umu".into());
+        state.active_proton_id = Some("build".into());
+        let overridden = spec(&profile, &state).unwrap();
+        assert_eq!(overridden.program, root.join("umu/umu-run"));
+        assert_eq!(overridden.env["PROTONPATH"], root.to_str().unwrap());
+        profile.proton_path = None;
+        assert_eq!(
+            spec(&profile, &state).unwrap().env["PROTONPATH"],
+            root.join("build").to_str().unwrap()
+        );
+        state.active_umu_id = Some("missing".into());
+        assert!(spec(&profile, &state).is_err());
+    }
 
     #[test]
     fn overrides_are_normalized_and_checked() {

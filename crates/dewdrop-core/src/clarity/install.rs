@@ -2,33 +2,34 @@
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, BufReader, Cursor, Read, Write},
+    io::{self, BufReader, Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-use reqwest::{Client, Url, redirect};
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags, ResolveFlags, openat2, renameat_with};
+use reqwest::Url;
+use rustix::fs::{
+    AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, mkdirat, renameat_with, statat,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
+use crate::http::{Client, Size};
 use crate::{
     CoreError, Result,
-    archive::{ArchiveFormat, ArchiveLimits, extract_safely},
+    archive::{ArchiveFormat, ArchiveLimits, advance_zip_central_header, extract_safely},
     config::TranslationProviderKind,
     game::{DetectedInstallation, detect_dqx_in_prefix},
     hash::sha256_file,
     lock::PrefixLock,
-    paths::{AppPaths, isolated_clarity_dir},
+    paths::{AppPaths, isolated_clarity_dir, open_beneath},
     runtime::catalog::validate_download_url,
 };
 
 use super::{
-    ClpkDigestStatus, check_path, directory_exists, english_pack_newer_than_mods, game_directory,
-    inspect_clpk, inspect_game_mods_populated, open_regular, provider_info, read_version,
-    regular_exists, regular_sha256, scan_pack_files,
+    ClpkDigestStatus, Root, check_path, clpk, english_pack_newer_than_mods, fd_path,
+    game_directory, inspect_game_mods_populated, open_regular, provider_info, read_version,
+    regular_sha256, scan_pack_files,
 };
 
 pub const CLARITY_LATEST_ZIP_URL: &str =
@@ -51,19 +52,6 @@ pub struct ClarityInstallResult {
     pub version_tag: Option<String>,
     pub observed_zip_sha256: String,
     pub preserved_existing_user_data: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum EnglishPackStatus {
-    Installed,
-    AlreadyPresent,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct EnglishPackInstallResult {
-    pub path: PathBuf,
-    pub status: EnglishPackStatus,
-    pub observed_file_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -121,54 +109,23 @@ impl Policy {
 }
 
 async fn download(file: File, url: &str, policy: Policy) -> Result<()> {
-    let url = Url::parse(url)
-        .ok()
-        .filter(|url| policy.allows(url))
-        .ok_or(CoreError::InvalidDownloadUrl)?;
-    let transport = |e: reqwest::Error| CoreError::ClarityDownload(e.without_url());
-    let builder = Client::builder()
-        .user_agent(concat!("Dewdrop/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
-        .referer(false)
-        .redirect(redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() <= 5 && policy.allows(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }));
-    #[cfg(test)]
-    let builder = if matches!(policy, Policy::Loopback) {
-        builder.no_proxy()
-    } else {
-        builder
-    };
-    let mut response = builder
-        .build()
-        .map_err(transport)?
-        .get(url)
-        .send()
+    let client = Client::new(
+        20,
+        60,
+        5,
+        move |url| policy.allows(url),
+        CoreError::ClarityDownload,
+    )?;
+    client
+        .download_to_file(
+            client.get(url)?,
+            Size::AtMost(
+                CLARITY_MAX_ZIP_BYTES,
+                CoreError::ArchiveLimitExceeded("Clarity ZIP bytes"),
+            ),
+            file,
+        )
         .await
-        .map_err(transport)?
-        .error_for_status()
-        .map_err(transport)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(CoreError::InvalidDownloadUrl);
-    }
-    let mut remaining = CLARITY_MAX_ZIP_BYTES;
-    if response.content_length().is_some_and(|n| n > remaining) {
-        return Err(CoreError::ArchiveLimitExceeded("Clarity ZIP bytes"));
-    }
-    let mut file = tokio::fs::File::from_std(file);
-    while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        remaining = remaining
-            .checked_sub(chunk.len() as u64)
-            .ok_or(CoreError::ArchiveLimitExceeded("Clarity ZIP bytes"))?;
-        file.write_all(&chunk).await?;
-    }
-    file.flush().await?;
-    Ok(())
 }
 
 // Reject unrecognized entries before writing *any* archive member, including
@@ -196,55 +153,93 @@ fn publish_new(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn publish(stage: &Path, target: &Path) -> Result<bool> {
-    if !regular_exists(&stage.join(EXE))?
-        || stage.join(EXE).metadata()?.len() == 0
-        || read_version(stage)?.is_none_or(|v| v.is_empty())
+// Create missing components relative to their verified parent, including
+// installations where neither drive_c nor the tools directory exists yet.
+fn ensure_directory(root: &Root, path: &Path) -> Result<File> {
+    check_path(path)?;
+    let mut dir = root.fd.try_clone()?;
+    for name in root.relative(path)? {
+        match mkdirat(&dir, name, Mode::RWXU) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(e) => return Err(io::Error::from(e).into()),
+        }
+        dir = open_beneath(
+            &dir,
+            Path::new(name),
+            OFlags::PATH | OFlags::DIRECTORY,
+            Mode::empty(),
+        )?;
+    }
+    Ok(dir)
+}
+
+fn publish(stage: &Path, parent: &File, target: &Path) -> Result<bool> {
+    let source = Root::new(stage)?;
+    if !source.regular_exists(&stage.join(EXE))?
+        || source.open_regular(&stage.join(EXE))?.metadata()?.len() == 0
+        || read_version(&source, stage)?.is_none_or(|v| v.is_empty())
     {
         return Err(CoreError::InvalidClarityLayout);
     }
-    if !directory_exists(target)? {
-        publish_new(stage, target)?;
-        return Ok(false);
-    }
-
+    let name = target.file_name().ok_or(CoreError::InvalidClarityLayout)?;
+    let fd = match open_beneath(
+        parent,
+        Path::new(name),
+        OFlags::PATH | OFlags::DIRECTORY,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            publish_new(stage, &fd_path(parent).join(name))?;
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let install = Root {
+        path: target.into(),
+        fd,
+    };
     // Preflight every destination before modifying the existing installation.
     // Never enumerate the installation or move its enclosing directory.
-    regular_exists(&target.join(EXE))?;
-    regular_exists(&target.join(VERSION))?;
-    if regular_exists(&stage.join(DB))? {
-        let misc = target.join("misc_files");
-        if !directory_exists(&misc)? {
-            fs::create_dir(&misc)?;
-        }
-        if !regular_exists(&target.join(DB))? {
-            publish_new(&stage.join(DB), &target.join(DB))?;
+    install.regular_exists(&target.join(EXE))?;
+    install.regular_exists(&target.join(VERSION))?;
+    if source.regular_exists(&stage.join(DB))? {
+        let misc = ensure_directory(&install, &target.join("misc_files"))?;
+        if !install.regular_exists(&target.join(DB))? {
+            let name = Path::new(DB)
+                .file_name()
+                .ok_or(CoreError::InvalidClarityLayout)?;
+            publish_new(&stage.join(DB), &fd_path(&misc).join(name))?;
         }
     }
     // Each replacement is atomic. Publish the version marker last.
     for name in [EXE, VERSION] {
-        fs::rename(stage.join(name), target.join(name))?;
+        fs::rename(stage.join(name), fd_path(&install.fd).join(name))?;
     }
     Ok(true)
 }
 
-fn lock_pack_directory(prefix_dir: &Path) -> Result<(PrefixLock, PathBuf)> {
-    if !directory_exists(prefix_dir)? {
-        return Err(CoreError::InvalidPath(prefix_dir.into()));
-    }
-    regular_exists(&prefix_dir.join(crate::lock::PREFIX_LOCK_FILE))?;
-    let lock = PrefixLock::acquire(prefix_dir)?;
-    let install_dir = isolated_clarity_dir(prefix_dir);
-    if !directory_exists(&install_dir)? {
+fn lock_prefix(prefix_dir: &Path) -> Result<(PrefixLock, Root, PathBuf)> {
+    let root = Root::prefix(prefix_dir)?;
+    root.regular_exists(&prefix_dir.join(crate::lock::PREFIX_LOCK_FILE))?;
+    let lock = PrefixLock::acquire(&fd_path(&root.fd))?;
+    let install = isolated_clarity_dir(prefix_dir);
+    root.directory_exists(&install)?;
+    Ok((lock, root, install))
+}
+
+fn lock_pack_directory(prefix_dir: &Path) -> Result<(PrefixLock, Root, PathBuf)> {
+    let (lock, root, install_dir) = lock_prefix(prefix_dir)?;
+    if !root.directory_exists(&install_dir)? {
         return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
     }
     let packs = install_dir.join("language-packs");
-    directory_exists(&packs)?;
-    Ok((lock, packs))
+    root.directory_exists(&packs)?;
+    Ok((lock, root, packs))
 }
 
-fn validated_pack_sha(path: &Path) -> Result<String> {
-    let inspection = inspect_clpk(path)?;
+fn validated_pack_sha(path: &Path, file: File) -> Result<String> {
+    let inspection = clpk::inspect_file(path, file)?;
     if let ClpkDigestStatus::MismatchWithHeader { declared, actual } = inspection.digest_status {
         return Err(CoreError::DigestMismatch {
             expected: declared,
@@ -254,45 +249,53 @@ fn validated_pack_sha(path: &Path) -> Result<String> {
     Ok(inspection.observed_file_sha256)
 }
 
-fn publish_pack(part: &Path, packs: &Path, dest: &Path, replace: bool, sha: &str) -> Result<()> {
-    if !directory_exists(packs)? {
-        fs::create_dir(packs)?;
-    }
+fn publish_pack(
+    root: &Root,
+    mut part: File,
+    packs: &Path,
+    dest: &Path,
+    replace: bool,
+    sha: &str,
+) -> Result<()> {
+    let dir = ensure_directory(root, packs)?;
     let (mut file, staged) = tempfile::Builder::new()
         .suffix(".clpk.tmp")
-        .tempfile_in(packs)?
+        .tempfile_in(fd_path(&dir))?
         .into_parts();
-    io::copy(
-        &mut open_regular(part)?.take(CLARITY_MAX_ZIP_BYTES + 1),
-        &mut file,
-    )?;
+    part.rewind()?;
+    io::copy(&mut part.take(CLARITY_MAX_ZIP_BYTES + 1), &mut file)?;
     file.sync_all()?;
-    drop(file);
-    let actual = regular_sha256(&staged)?;
+    file.rewind()?;
+    let actual = regular_sha256(file)?;
     if sha != actual {
         return Err(CoreError::DigestMismatch {
             expected: sha.into(),
             actual,
         });
     }
-    if replace && regular_exists(dest)? {
-        fs::rename(&staged, dest)?;
+    let target = fd_path(&dir).join(ENGLISH_PACK_FILE);
+    if replace && root.regular_exists(dest)? {
+        fs::rename(&staged, target)?;
     } else {
-        publish_new(&staged, dest)?;
+        publish_new(&staged, &target)?;
     }
     Ok(())
 }
 
-fn rebuild_game_mods_from_clpk(game: &DetectedInstallation, clpk_path: &Path) -> Result<usize> {
-    let game_dir = game_directory(game)?;
+fn rebuild_game_mods_from_clpk(
+    root: &Root,
+    game: &DetectedInstallation,
+    clpk_path: &Path,
+) -> Result<usize> {
+    let game_dir = game_directory(root, game)?;
     let mods_dir = game_dir.join("mods");
-    if !directory_exists(&mods_dir)? {
+    if !root.directory_exists(&mods_dir)? {
         return Err(CoreError::InvalidPath(mods_dir));
     }
     // Bind extraction to the exact bytes whose metadata and payload were inspected.
-    let expected = validated_pack_sha(clpk_path)?;
+    let expected = validated_pack_sha(clpk_path, root.open_regular(clpk_path)?)?;
     let mut bytes = Vec::new();
-    open_regular(clpk_path)?
+    root.open_regular(clpk_path)?
         .take(CLARITY_MAX_ZIP_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > CLARITY_MAX_ZIP_BYTES {
@@ -311,17 +314,20 @@ fn rebuild_game_mods_from_clpk(game: &DetectedInstallation, clpk_path: &Path) ->
             "empty or truncated metadata or payload",
         ));
     }
-    let stage = tempfile::tempdir_in(game_dir)?;
+    let game_fd = root
+        .directory(game_dir)?
+        .ok_or_else(|| CoreError::InvalidPath(game_dir.into()))?;
+    let stage = tempfile::tempdir_in(fd_path(&game_fd))?;
     let staging_mods = stage.path().join("mods");
     fs::create_dir(&staging_mods)?;
     let count = extract_mods(&body[len..], &staging_mods)?;
-    publish_mods(stage, &mods_dir)?;
+    publish_mods(stage, &fd_path(&game_fd).join("mods"))?;
     Ok(count)
 }
 
 fn publish_mods(stage: tempfile::TempDir, mods_dir: &Path) -> Result<()> {
     let backup = stage.path().join("old_mods");
-    if !directory_exists(mods_dir)? {
+    if !mods_dir.symlink_metadata()?.is_dir() {
         return Err(CoreError::InvalidPath(mods_dir.into()));
     }
     fs::rename(mods_dir, &backup)?;
@@ -344,20 +350,20 @@ fn extract_mods(payload: &[u8], root: &Path) -> Result<usize> {
     let mut extracted = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        // As in archive::extract_zip, raw duplicate names can hide central records.
-        if entry.central_header_start() != offset {
-            return Err(CoreError::InvalidClpk("duplicate ZIP entry"));
-        }
-        let lengths = payload
-            .get(offset as usize + 28..offset as usize + 34)
-            .ok_or(CoreError::InvalidClpk("truncated ZIP header"))?;
-        offset += 46
-            + lengths
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| u16::from_le_bytes(*b) as u64)
-                .sum::<u64>();
+        advance_zip_central_header(
+            &mut offset,
+            entry.central_header_start(),
+            || CoreError::InvalidClpk("duplicate ZIP entry"),
+            |at, lengths| {
+                let at = at as usize;
+                lengths.copy_from_slice(
+                    payload
+                        .get(at..at + 6)
+                        .ok_or(CoreError::InvalidClpk("truncated ZIP header"))?,
+                );
+                Ok(())
+            },
+        )?;
 
         let name = entry.name().replace('\\', "/");
         if entry.enclosed_name().is_none()
@@ -432,28 +438,24 @@ impl ClarityManager {
         release_tag: Option<&str>,
     ) -> Result<ClarityInstallResult> {
         let url = release_url(release_tag)?;
-        if !directory_exists(prefix_dir)? {
-            return Err(CoreError::InvalidPath(prefix_dir.into()));
-        }
-        regular_exists(&prefix_dir.join(crate::lock::PREFIX_LOCK_FILE))?;
-        let _lock = PrefixLock::acquire(prefix_dir)?;
-        let install_dir = isolated_clarity_dir(prefix_dir);
-        directory_exists(&install_dir)?;
-        let downloads = self.paths.downloads_dir();
-        if !directory_exists(&downloads)? {
-            fs::create_dir_all(&downloads)?;
-        }
-        let (mut file, part) = tempfile::Builder::new()
-            .suffix(".part")
-            .tempfile_in(downloads)?
-            .into_parts();
+        let (_lock, prefix, install_dir) = lock_prefix(prefix_dir)?;
+        let mut file = self.download_file()?;
+        let part = fd_path(&file);
         if let Some(local) = local_zip {
             // Hash and extract the same bytes even if the original is replaced.
-            let mut source = open_regular(local)?.take(CLARITY_MAX_ZIP_BYTES + 1);
+            let local = std::path::absolute(local)?;
+            let source = if let Ok(relative) = local.strip_prefix(std::path::absolute(prefix_dir)?)
+            {
+                prefix.open_regular(&prefix_dir.join(relative))?
+            } else if local.starts_with(self.paths.downloads_dir()) {
+                Root::new(&self.paths.downloads_dir())?.open_regular(&local)?
+            } else {
+                open_regular(&local)?
+            };
+            let mut source = source.take(CLARITY_MAX_ZIP_BYTES + 1);
             if io::copy(&mut source, &mut file)? > CLARITY_MAX_ZIP_BYTES {
                 return Err(CoreError::ArchiveLimitExceeded("Clarity ZIP bytes"));
             }
-            drop(file);
         } else {
             let (url, policy) = (url.as_str(), Policy::Production);
             #[cfg(test)]
@@ -462,17 +464,15 @@ impl ClarityManager {
                 .as_deref()
                 .map(|u| (u, Policy::Loopback))
                 .unwrap_or((url, policy));
-            download(file, url, policy).await?;
+            download(file.try_clone()?, url, policy).await?;
         }
         let observed_zip_sha256 = sha256_file(&part)?;
         let root = release_layout(&part)?;
         let parent = install_dir
             .parent()
             .ok_or(CoreError::InvalidClarityLayout)?;
-        if !directory_exists(parent)? {
-            fs::create_dir_all(parent)?;
-        }
-        let staging = tempfile::tempdir_in(parent)?;
+        let parent = ensure_directory(&prefix, parent)?;
+        let staging = tempfile::tempdir_in(fd_path(&parent))?;
         let tree = staging.path().join("release");
         // extract_safely always uses SymlinkPolicy::RejectAll.
         extract_safely(
@@ -481,7 +481,7 @@ impl ClarityManager {
             ArchiveFormat::Zip,
             ArchiveLimits::new(512 * 1024 * 1024, 8),
         )?;
-        let preserved_existing_user_data = publish(&tree.join(root), &install_dir)?;
+        let preserved_existing_user_data = publish(&tree.join(root), &parent, &install_dir)?;
         Ok(ClarityInstallResult {
             executable: install_dir.join(EXE),
             install_dir,
@@ -491,40 +491,18 @@ impl ClarityManager {
         })
     }
 
-    pub async fn install_english_pack(
-        &self,
-        prefix_dir: &Path,
-    ) -> Result<EnglishPackInstallResult> {
-        let (_lock, packs_dir) = lock_pack_directory(prefix_dir)?;
-        let dest = packs_dir.join(ENGLISH_PACK_FILE);
-        if regular_exists(&dest)? {
-            return Ok(EnglishPackInstallResult {
-                path: dest,
-                status: EnglishPackStatus::AlreadyPresent,
-                observed_file_sha256: None,
-            });
-        }
-        let (part, sha) = self.download_english_pack(None).await?;
-        publish_pack(&part, &packs_dir, &dest, false, &sha)?;
-        Ok(EnglishPackInstallResult {
-            path: dest,
-            status: EnglishPackStatus::Installed,
-            observed_file_sha256: Some(sha),
-        })
+    // Keep downloads anonymous, so hashing, inspection and extraction always
+    // use the same inode and never reopen a replaceable .part path.
+    fn download_file(&self) -> Result<File> {
+        let downloads = self.paths.downloads_dir();
+        check_path(&downloads)?;
+        fs::create_dir_all(&downloads)?;
+        let root = Root::new(&downloads)?;
+        Ok(tempfile::tempfile_in(fd_path(&root.fd))?)
     }
 
-    async fn download_english_pack(
-        &self,
-        expected: Option<&str>,
-    ) -> Result<(tempfile::TempPath, String)> {
-        let downloads = self.paths.downloads_dir();
-        if !directory_exists(&downloads)? {
-            fs::create_dir_all(&downloads)?;
-        }
-        let (file, part) = tempfile::Builder::new()
-            .suffix(".clpk.part")
-            .tempfile_in(downloads)?
-            .into_parts();
+    async fn download_english_pack(&self, expected: Option<&str>) -> Result<(File, String)> {
+        let mut part = self.download_file()?;
         let (url, policy) = (CLARITY_ENGLISH_PACK_URL, Policy::Production);
         #[cfg(test)]
         let (url, policy) = self
@@ -532,8 +510,9 @@ impl ClarityManager {
             .as_deref()
             .map(|u| (u, Policy::Loopback))
             .unwrap_or((url, policy));
-        download(file, url, policy).await?;
-        let sha = validated_pack_sha(&part)?;
+        download(part.try_clone()?, url, policy).await?;
+        part.rewind()?;
+        let sha = validated_pack_sha(Path::new(ENGLISH_PACK_FILE), part.try_clone()?)?;
         if let Some(expected) = expected
             && !sha.eq_ignore_ascii_case(expected)
         {
@@ -551,16 +530,16 @@ impl ClarityManager {
         expected_file_sha256: Option<&str>,
     ) -> Result<EnglishPackUpdateResult> {
         use EnglishPackUpdateStatus::*;
-        let (_lock, packs_dir) = lock_pack_directory(prefix_dir)?;
+        let (_lock, root, packs_dir) = lock_pack_directory(prefix_dir)?;
         let dest = packs_dir.join(ENGLISH_PACK_FILE);
-        let exists = regular_exists(&dest)?;
-        let other_packs = scan_pack_files(&packs_dir)?.other_packs;
+        let exists = root.regular_exists(&dest)?;
+        let other_packs = scan_pack_files(&root, &packs_dir)?.other_packs;
         let game = detect_dqx_in_prefix(prefix_dir)?;
         let hook_installed = match &game {
-            Some(game) => regular_exists(&game_directory(game)?.join("version.dll"))?,
+            Some(game) => root.regular_exists(&game_directory(&root, game)?.join("version.dll"))?,
             None => false,
         };
-        let populated = inspect_game_mods_populated(game.as_ref())?;
+        let populated = inspect_game_mods_populated(&root, game.as_ref())?;
         if other_packs && exists && populated {
             return Ok(EnglishPackUpdateResult {
                 path: dest,
@@ -572,13 +551,13 @@ impl ClarityManager {
             .as_ref()
             .filter(|_| !other_packs && hook_installed && populated);
         if exists && let Some(expected) = expected_file_sha256 {
-            let local = regular_sha256(&dest)?;
+            let local = regular_sha256(root.open_regular(&dest)?)?;
             if local.eq_ignore_ascii_case(expected) {
                 let status = if let Some(game) = sync_game
-                    && english_pack_newer_than_mods(&dest, Some(game))?
+                    && english_pack_newer_than_mods(&root, &dest, Some(game))?
                 {
                     UpdatedAndSynced {
-                        extracted_files: rebuild_game_mods_from_clpk(game, &dest)?,
+                        extracted_files: rebuild_game_mods_from_clpk(&root, game, &dest)?,
                     }
                 } else {
                     AlreadyUpToDate
@@ -593,17 +572,17 @@ impl ClarityManager {
 
         let (part, sha) = self.download_english_pack(expected_file_sha256).await?;
         // Recheck after the network wait, before replacing any local files.
-        if scan_pack_files(&packs_dir)?.other_packs != other_packs
-            || regular_exists(&dest)? != exists
+        if scan_pack_files(&root, &packs_dir)?.other_packs != other_packs
+            || root.regular_exists(&dest)? != exists
         {
             return Err(CoreError::InvalidLaunch(
                 "Language packs changed during the update. Retry the update.",
             ));
         }
-        publish_pack(&part, &packs_dir, &dest, exists, &sha)?;
+        publish_pack(&root, part, &packs_dir, &dest, exists, &sha)?;
         let status = if let Some(game) = sync_game {
             UpdatedAndSynced {
-                extracted_files: rebuild_game_mods_from_clpk(game, &dest)?,
+                extracted_files: rebuild_game_mods_from_clpk(&root, game, &dest)?,
             }
         } else if exists {
             UpdatedPackOnly
@@ -618,9 +597,9 @@ impl ClarityManager {
     }
 
     pub fn sync_english_pack_mods(&self, prefix_dir: &Path) -> Result<usize> {
-        let (_lock, packs_dir) = lock_pack_directory(prefix_dir)?;
+        let (_lock, root, packs_dir) = lock_pack_directory(prefix_dir)?;
         let dest = packs_dir.join(ENGLISH_PACK_FILE);
-        if !regular_exists(&dest)? || scan_pack_files(&packs_dir)?.other_packs {
+        if !root.regular_exists(&dest)? || scan_pack_files(&root, &packs_dir)?.other_packs {
             return Err(CoreError::InvalidLaunch(
                 "Sync requires en.clpk as the only language pack.",
             ));
@@ -629,13 +608,13 @@ impl ClarityManager {
             detect_dqx_in_prefix(prefix_dir)?.ok_or_else(|| CoreError::BaseGameNotInstalled {
                 prefix: prefix_dir.into(),
             })?;
-        let dir = game_directory(&game)?;
-        if !regular_exists(&dir.join("version.dll"))? {
+        let dir = game_directory(&root, &game)?;
+        if !root.regular_exists(&dir.join("version.dll"))? {
             return Err(CoreError::InvalidLaunch(
                 "Install DragonHook before syncing English mods.",
             ));
         }
-        rebuild_game_mods_from_clpk(&game, &dest)
+        rebuild_game_mods_from_clpk(&root, &game, &dest)
     }
 
     /// Create-only non-secret bootstrap for a missing DQXClarity `user_settings.ini`.
@@ -645,15 +624,10 @@ impl ClarityManager {
         prefix_dir: &Path,
         provider: TranslationProviderKind,
     ) -> Result<bool> {
-        if !directory_exists(prefix_dir)? {
-            return Err(CoreError::InvalidPath(prefix_dir.into()));
-        }
-        regular_exists(&prefix_dir.join(crate::lock::PREFIX_LOCK_FILE))?;
-        let _lock = PrefixLock::acquire(prefix_dir)?;
-        let install_dir = isolated_clarity_dir(prefix_dir);
-        if !directory_exists(&install_dir)? {
+        let (_lock, root, install_dir) = lock_prefix(prefix_dir)?;
+        let Some(install) = root.directory(&install_dir)? else {
             return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
-        }
+        };
         let install_dir_win = detect_dqx_in_prefix(prefix_dir)?
             .map_or_else(
                 || DEFAULT_WIN_ROOT_DIR.to_owned(),
@@ -661,8 +635,8 @@ impl ClarityManager {
             )
             .replace('\\', "/");
         let packs_dir = install_dir.join("language-packs");
-        let has_en_pack =
-            directory_exists(&packs_dir)? && regular_exists(&packs_dir.join(ENGLISH_PACK_FILE))?;
+        let has_en_pack = root.directory_exists(&packs_dir)?
+            && root.regular_exists(&packs_dir.join(ENGLISH_PACK_FILE))?;
         let service = provider_info(provider).clarity_key;
         let first_run_done = if has_en_pack { "True" } else { "False" };
         let active_packs = if has_en_pack { ENGLISH_PACK_FILE } else { "" };
@@ -687,22 +661,28 @@ languagepackfirstrundone = {first_run_done}\n\
 automaticlanguagepackupdates = True\n\
 activelanguagepacks = {active_packs}\n"
         );
-        let ini_path = install_dir.join("user_settings.ini");
-        if regular_exists(&ini_path)? {
-            return Ok(false);
-        }
-        let fd = match openat2(
-            CWD,
-            &ini_path,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-            ResolveFlags::NO_SYMLINKS,
-        ) {
-            Ok(fd) => fd,
-            Err(rustix::io::Errno::EXIST) => return Ok(false),
+        const SETTINGS: &str = "user_settings.ini";
+        match statat(&install, SETTINGS, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat)
+                if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+                    && stat.st_nlink == 1 =>
+            {
+                return Ok(false);
+            }
+            Ok(_) => return Err(CoreError::InvalidPath(install_dir.join(SETTINGS))),
+            Err(rustix::io::Errno::NOENT) => {}
             Err(e) => return Err(io::Error::from(e).into()),
+        }
+        let mut file = match open_beneath(
+            &install,
+            Path::new(SETTINGS),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
+            Mode::RUSR | Mode::WUSR,
+        ) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(e) => return Err(e.into()),
         };
-        let mut file = File::from(fd);
         file.write_all(contents.as_bytes())?;
         file.sync_all()?;
         Ok(true)
@@ -719,6 +699,7 @@ mod tests {
     use std::{
         net::TcpListener,
         os::unix::fs::{PermissionsExt, symlink},
+        time::Duration,
     };
     use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -748,6 +729,102 @@ mod tests {
             stream.write_all(&body).unwrap();
         });
         format!("http://{addr}/release?signature=SYNTHETIC_TOKEN")
+    }
+
+    #[tokio::test]
+    async fn home_alias_works_for_install_status_launch_and_bootstrap() {
+        use crate::{
+            clarity::{build_clarity_launch_spec, inspect_clpk},
+            runtime::UmuProtonBackend,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home_link");
+        let real = tmp.path().join("real_home");
+        fs::create_dir(&real).unwrap();
+        symlink(&real, &home).unwrap();
+        let prefix = home.join("prefix");
+        fs::create_dir_all(prefix.join("pfx/drive_c")).unwrap();
+        let m = manager(&home);
+        let local = home.join("inputs/local.zip");
+        fs::create_dir(home.join("inputs")).unwrap();
+        fs::write(&local, fixture("", "1.0", None)).unwrap();
+        let install = m
+            .install_or_update(&prefix, Some(&local), None)
+            .await
+            .unwrap();
+        let dir = install.install_dir;
+        assert!(dir.starts_with(prefix.join("pfx/drive_c")));
+        let packs = dir.join("language-packs");
+        fs::create_dir(&packs).unwrap();
+        let pack = packs.join(ENGLISH_PACK_FILE);
+        fs::write(&pack, clpk_fixture("match")).unwrap();
+        assert!(inspect_clpk(&pack).is_ok());
+        let status = inspect_clarity_status(&prefix).unwrap();
+        assert!(status.installed && status.only_english_pack_present);
+        assert_eq!(status.version_update.as_deref(), Some("1.0"));
+        assert_eq!(status.language_packs.len(), 1);
+        let backend = UmuProtonBackend {
+            umu_run: "/bin/umu-run".into(),
+            proton_path: "/fake/proton".into(),
+        };
+        let launch = || build_clarity_launch_spec(&backend, &prefix, &Default::default());
+        assert_eq!(launch().unwrap().cwd, Some(dir.clone()));
+        let bootstrap = || m.bootstrap_fresh_settings(&prefix, TranslationProviderKind::Ollama);
+        assert!(bootstrap().unwrap());
+        assert!(!bootstrap().unwrap());
+        // A ZIP selected inside the prefix cannot reset the trust boundary
+        // to a real directory reached through an internal symlink.
+        symlink(&home, prefix.join("outside")).unwrap();
+        let redirected = prefix.join("outside/inputs/local.zip");
+        assert!(
+            m.install_or_update(&prefix, Some(&redirected), None)
+                .await
+                .is_err()
+        );
+        let moved = tmp.path().join("moved");
+        for path in [
+            &prefix,
+            &prefix.join("pfx"),
+            &prefix.join("pfx/drive_c"),
+            dir.parent().unwrap(),
+            &dir,
+        ] {
+            fs::rename(path, &moved).unwrap();
+            symlink(&moved, path).unwrap();
+            assert!(inspect_clarity_status(&prefix).is_err(), "{path:?}");
+            assert!(launch().is_err(), "{path:?}");
+            assert!(bootstrap().is_err(), "{path:?}");
+            assert!(
+                m.install_or_update(&prefix, Some(&local), None)
+                    .await
+                    .is_err(),
+                "{path:?}"
+            );
+            fs::remove_file(path).unwrap();
+            fs::rename(&moved, path).unwrap();
+        }
+        for path in [&local, local.parent().unwrap(), &m.paths.downloads_dir()] {
+            fs::rename(path, &moved).unwrap();
+            symlink(&moved, path).unwrap();
+            assert!(
+                m.install_or_update(&prefix, Some(&local), None)
+                    .await
+                    .is_err(),
+                "{path:?}"
+            );
+            fs::remove_file(path).unwrap();
+            fs::rename(&moved, path).unwrap();
+        }
+        for path in [&packs, &pack] {
+            fs::rename(path, &moved).unwrap();
+            symlink(&moved, path).unwrap();
+            assert!(inspect_clpk(&pack).is_err());
+            assert!(inspect_clarity_status(&prefix).is_err());
+            assert!(bootstrap().is_err());
+            fs::remove_file(path).unwrap();
+            fs::rename(&moved, path).unwrap();
+        }
     }
 
     #[tokio::test]
@@ -910,42 +987,6 @@ mod tests {
             &payload,
         ]
         .concat()
-    }
-
-    #[tokio::test]
-    async fn english_pack_install_validates_digest_and_preserves_existing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let prefix = tmp.path();
-        let dir = isolated_clarity_dir(prefix);
-        fs::create_dir_all(&dir).unwrap();
-        let mut m = manager(prefix);
-
-        let bad_pack = clpk_fixture("0000");
-        m.loopback_pack_url = Some(serve("200 OK", bad_pack));
-        assert!(matches!(
-            m.install_english_pack(prefix).await,
-            Err(CoreError::DigestMismatch { .. })
-        ));
-        let dest = dir.join("language-packs").join(ENGLISH_PACK_FILE);
-        assert!(!dest.exists());
-
-        let good_pack = clpk_fixture("match");
-        let expected_sha = hex::encode(Sha256::digest(&good_pack));
-        m.loopback_pack_url = Some(serve("200 OK", good_pack.clone()));
-        let installed = m.install_english_pack(prefix).await.unwrap();
-        assert_eq!(installed.status, EnglishPackStatus::Installed);
-        assert_eq!(installed.path, dest);
-        assert_eq!(
-            installed.observed_file_sha256.as_deref(),
-            Some(expected_sha.as_str())
-        );
-        assert_eq!(fs::read(&dest).unwrap(), good_pack);
-
-        let existing = m.install_english_pack(prefix).await.unwrap();
-        assert_eq!(existing.status, EnglishPackStatus::AlreadyPresent);
-        assert_eq!(existing.observed_file_sha256, None);
-        assert_eq!(fs::read(&dest).unwrap(), good_pack);
-        assert_eq!(fs::read_dir(m.paths.downloads_dir()).unwrap().count(), 0);
     }
 
     #[test]
@@ -1130,7 +1171,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path();
         let (m, dest, mods) = installed_pack(prefix);
-        let sha = regular_sha256(&dest).unwrap().to_uppercase();
+        let sha = regular_sha256(open_regular(&dest).unwrap())
+            .unwrap()
+            .to_uppercase();
         let time = dest.symlink_metadata().unwrap().modified().unwrap();
         let stale = File::open(mods.join("old")).unwrap();
         stale.set_modified(time - Duration::from_secs(2)).unwrap();

@@ -9,6 +9,7 @@ pub mod error;
 pub mod game;
 pub mod hash;
 pub mod host_env;
+pub(crate) mod http;
 pub mod lock;
 pub mod logging;
 pub mod paths;

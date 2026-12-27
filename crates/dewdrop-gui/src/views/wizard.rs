@@ -1,6 +1,6 @@
 use super::{
     icons::{self, Icon},
-    notice_with_help, sidebar_button,
+    sidebar_button, with_help,
 };
 use crate::{
     app::{Edition, HelpTopic, Job, Message, Picker, ProviderFilter, Screen, Setup},
@@ -92,20 +92,43 @@ fn step_nav<'a>(
             .color(if is_current { t.gold } else { t.subtle })
             .into()
     };
+    let active_bar = container(space())
+        .width(3)
+        .height(16)
+        .style(move |_| container::Style {
+            background: is_current.then_some(t.gold.into()),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.,
+                radius: 2.into(),
+            },
+            ..Default::default()
+        });
     button(
         row![
+            active_bar,
             container(indicator).width(20).align_x(Center),
             t.label(step.copy().0, 14)
         ]
         .spacing(10)
         .align_y(Center),
     )
-    .padding([8, 12])
+    .padding([8, 10])
     .width(Fill)
     .on_press_maybe(can_move.then_some(Message::Step(step)))
     .style(move |_, status| {
         use button::Status::*;
         let (bg, fg, border_color) = match (status, is_current) {
+            (Pressed, true) => (
+                Some(t.gold.scale_alpha(0.20).into()),
+                t.gold,
+                t.gold.scale_alpha(0.68),
+            ),
+            (Hovered, true) => (
+                Some(t.gold.scale_alpha(0.18).into()),
+                t.gold,
+                t.gold.scale_alpha(0.65),
+            ),
             (_, true) => (
                 Some(t.gold.scale_alpha(0.14).into()),
                 t.gold,
@@ -176,15 +199,16 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         scrollable(
             container(container(body).width(Fill).max_width(1040))
                 .width(Fill)
-                .padding(iced::Padding::new(0.).right(16))
+                .padding(iced::Padding::new(0.).right(14).bottom(12))
         )
         .id("wizard")
         .height(Fill)
+        .direction(UiStyle::scrollbar())
         .style(move |_, status| t.scroll_style(status)),
         footer(s)
     ]
-    .spacing(20)
-    .padding([24, 28])
+    .spacing(14)
+    .padding([20, 28])
     .width(Fill)
     .height(Fill);
     row![rail, content].into()
@@ -206,7 +230,7 @@ fn footer(s: &Setup) -> Element<'_, Message> {
             true,
         ),
     };
-    let mut footer = column![].spacing(8);
+    let mut footer = column![t.subtle_divider()].spacing(12);
     if let Some(e) = &s.error {
         footer = footer.push(
             t.callout(
@@ -296,25 +320,18 @@ fn folder_checks(s: &Setup) -> Element<'_, Message> {
         )
     };
     let saves: Element<'_, Message> = if check.report.easy_play.is_some() {
-        column![
+        with_help(
+            s,
+            HelpTopic::EasyPlay,
             t.status_row(
                 Icon::Alert,
                 t.amber,
                 "Easy Play saves",
-                "Local character save data found in this folder.",
+                "Local saves found. Deleting this folder can erase unregistered Easy Play characters.",
                 "Protect saves",
                 t.amber,
             ),
-            notice_with_help(
-                t,
-                "Deleting this folder can erase unregistered Easy Play characters.",
-                t.amber,
-                HelpTopic::EasyPlay,
-                s.expanded_help,
-            ),
-        ]
-        .spacing(8)
-        .into()
+        )
     } else {
         t.status_row(
             Icon::Info,
@@ -338,6 +355,7 @@ fn folder(s: &Setup) -> Element<'_, Message> {
         check
             .discovered
             .iter()
+            .flatten()
             .filter(|d| d.prefix_dir != s.profile().prefix_dir)
             .collect()
     } else {
@@ -480,13 +498,11 @@ fn option<'a>(
 ) -> Element<'a, Message> {
     t.choice(
         row![
+            t.radio_dot(selected),
             column![t.label(title, 14), t.body(description, 13).color(t.muted)]
                 .spacing(4)
                 .width(Fill),
-            t.badge(
-                if selected { "Selected" } else { "Select" },
-                if selected { t.gold } else { t.subtle }
-            )
+            selected.then(|| t.badge("Selected", t.gold))
         ]
         .align_y(Center)
         .spacing(12),
@@ -571,7 +587,24 @@ fn edition(s: &Setup) -> Element<'_, Message> {
     body.into()
 }
 
-pub(super) const PROVIDER_HINT: &str = "This choice applies only to a fresh DQXClarity install. To change an existing provider, open DQXClarity settings.";
+const PROVIDER_HINT: &str = "This choice applies only to a fresh DQXClarity install. To change an existing provider, open DQXClarity settings.";
+
+pub(super) fn provider_heading(s: &Setup) -> Element<'_, Message> {
+    let t = s.style();
+    column![
+        with_help(s, HelpTopic::ClaritySafety, t.heading("Translation provider", 16)),
+        (s.expanded_help != Some(HelpTopic::ClaritySafety)).then(|| {
+            t.body(
+                "DQXClarity stores DirectLogin passwords and API keys in plaintext. Sign in through the official launcher.",
+                13,
+            )
+            .color(t.muted)
+        }),
+        t.body(PROVIDER_HINT, 13).color(t.muted),
+    ]
+    .spacing(4)
+    .into()
+}
 
 pub(crate) fn provider_notes(provider: &TranslationProviderInfo) -> &'static str {
     if provider.kind == TranslationProviderKind::Ollama {
@@ -651,16 +684,7 @@ fn translation(s: &Setup) -> Element<'_, Message> {
                 Some(Message::ProviderFilter(filter)),
             ));
         }
-        body = body
-            .push(notice_with_help(t,
-                "DQXClarity is an optional third-party tool. Sign in through the official launcher to keep your password out of DQXClarity.",
-                t.amber,
-                HelpTopic::ClaritySafety,
-                s.expanded_help,
-            ))
-            .push(t.heading("Translation provider", 16))
-            .push(t.body(PROVIDER_HINT, 13).color(t.muted))
-            .push(filters.wrap());
+        body = body.push(provider_heading(s)).push(filters.wrap());
         for provider in filtered_providers(s.provider_filter, s.profile().translation_provider) {
             let tier = match provider.tier {
                 ProviderTier::PaidApi => "Paid API",
@@ -671,16 +695,22 @@ fn translation(s: &Setup) -> Element<'_, Message> {
             let selected = s.profile().translation_provider == provider.kind;
             body = body.push(
                 t.choice(
-                    column![
-                        row![
-                            t.label(provider.display_name, 14).width(Fill),
-                            t.badge(tier, if selected { t.gold } else { t.subtle })
+                    row![
+                        t.radio_dot(selected),
+                        column![
+                            row![
+                                t.label(provider.display_name, 14).width(Fill),
+                                t.badge(tier, if selected { t.gold } else { t.subtle })
+                            ]
+                            .spacing(12)
+                            .align_y(Center),
+                            t.body(provider_notes(provider), 13).color(t.muted)
                         ]
-                        .spacing(12)
-                        .align_y(Center),
-                        t.body(provider_notes(provider), 13).color(t.muted)
+                        .spacing(4)
+                        .width(Fill),
                     ]
-                    .spacing(4),
+                    .spacing(12)
+                    .align_y(Center),
                     selected,
                     Message::Provider(provider.kind),
                 ),
@@ -785,8 +815,13 @@ fn check(s: &Setup) -> Element<'_, Message> {
             || !deps.ja_jp_locale
             || !deps.gstreamer.missing.is_empty()
             || deps.multi_gpu_detected;
-        let mut system_card = column![
-            t.heading("System compatibility", 16),
+        let heading = t.heading("System compatibility", 16);
+        let system_card = column![
+            if has_system_note {
+                with_help(s, HelpTopic::SystemChecks, heading)
+            } else {
+                heading.into()
+            },
             engine,
             t.subtle_divider(),
             language,
@@ -796,15 +831,6 @@ fn check(s: &Setup) -> Element<'_, Message> {
             graphics,
         ]
         .spacing(8);
-        if has_system_note {
-            system_card = system_card.push(notice_with_help(
-                t,
-                "One or more checks need attention — learn what they mean before continuing.",
-                t.gold,
-                HelpTopic::SystemChecks,
-                s.expanded_help,
-            ));
-        }
         body = body.push(t.card(system_card)).push(
             t.card(column![t.heading("Selected game folder", 16), folder_checks(s)].spacing(12)),
         );
@@ -830,7 +856,7 @@ fn check(s: &Setup) -> Element<'_, Message> {
     }
     body.push(
         row![
-            t.action("Re-check", (!s.busy()).then_some(Message::Scan), true),
+            t.action("Re-check", (!s.busy()).then_some(Message::Scan), false),
             t.action(
                 if s.details {
                     "Hide Technical Details"
@@ -952,13 +978,9 @@ fn install(s: &Setup) -> Element<'_, Message> {
                 .color(t.muted),
         );
     }
-    column![
-        t.card(summary),
-        t.heading("What to Click", 16),
-        guide(t, s.guide)
-    ]
-    .spacing(16)
-    .into()
+    column![t.card(summary), guide(t, s.guide)]
+        .spacing(16)
+        .into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1082,17 +1104,16 @@ impl Guide {
 }
 
 pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
-    let mut tabs = row![].spacing(8);
+    let mut tabs = row![].spacing(4);
     for (id, name) in [
         (Guide::Installer, "1. Installer"),
         (Guide::Launcher, "2. Launcher & Patching"),
         (Guide::Config, "3. Config Tool"),
     ] {
-        tabs = tabs.push(t.choice(
-            t.label(name, 14).align_x(Center).width(Fill),
-            tab == id,
-            Message::Guide(id),
-        ));
+        tabs = tabs.push(
+            t.segmented_tab(name, tab == id, Some(Message::Guide(id)))
+                .width(Fill),
+        );
     }
     let subtitle: Element<'static, Message> = match tab {
         Guide::Installer => row![
@@ -1104,8 +1125,15 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
         Guide::Launcher => t.label("DQXLauncher", 13).color(t.muted).into(),
         Guide::Config => t.label("DQXConfig", 13).color(t.muted).into(),
     };
-    let mut body = column![tabs, subtitle].spacing(8);
+    let mut body = column![
+        row![t.heading("What to Click", 16).width(Fill), subtitle,]
+            .spacing(12)
+            .align_y(Center),
+        t.segmented_bar(tabs).width(Fill),
+    ]
+    .spacing(10);
     for item in tab.entries() {
+        let danger_row = matches!(item.tag, Some((_, GuideTone::Danger)));
         let jp_pill = t
             .panel(
                 column![
@@ -1118,12 +1146,19 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
                     t.romaji(item.romaji, 12).color(t.muted)
                 ]
                 .spacing(4),
-                t.inset,
-                t.line,
+                if danger_row {
+                    t.red.scale_alpha(0.10)
+                } else {
+                    t.raised
+                },
+                if danger_row {
+                    t.red.scale_alpha(0.35)
+                } else {
+                    t.line
+                },
             )
             .width(240)
             .padding([8, 12]);
-        let danger_row = matches!(item.tag, Some((_, GuideTone::Danger)));
         let bg = if danger_row {
             t.red.scale_alpha(0.08)
         } else {
@@ -1149,11 +1184,11 @@ pub(crate) fn guide(t: UiStyle, tab: Guide) -> Element<'static, Message> {
         }
         body = body.push(
             t.panel(row![jp_pill, right].spacing(16).align_y(Center), bg, border)
-                .padding(12)
+                .padding(10)
                 .width(Fill),
         );
     }
-    body.into()
+    t.card(body).into()
 }
 
 #[cfg(test)]

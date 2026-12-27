@@ -33,19 +33,32 @@ pub fn recommended_winearch(mode: WineWow64Mode, wine_major: u32) -> &'static st
     }
 }
 
-fn host_layout() -> WineWow64Mode {
+fn layout(root: &Path) -> WineWow64Mode {
     let has = |dir: &str| {
         [
-            "/usr/lib/wine",
-            "/usr/lib64/wine",
-            "/usr/lib32/wine",
-            "/usr/lib/x86_64-linux-gnu/wine",
-            "/usr/lib/i386-linux-gnu/wine",
+            "lib/wine",
+            "lib64/wine",
+            "lib32/wine",
+            "lib/x86_64-linux-gnu/wine",
+            "lib/i386-linux-gnu/wine",
         ]
         .iter()
-        .any(|base| Path::new(base).join(dir).is_dir())
+        .any(|base| root.join(base).join(dir).is_dir())
     };
     classify_wine_layout(has("x86_64-unix"), has("i386-unix"), has("i386-windows"))
+}
+
+fn host_layout() -> WineWow64Mode {
+    layout(Path::new("/usr"))
+}
+
+fn major(version: &str) -> Option<u32> {
+    version
+        .strip_prefix("wine-")?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
 }
 
 pub struct SystemWineBackend {
@@ -76,16 +89,27 @@ impl SystemWineBackend {
         caps
     }
 
+    /// A configured launcher may be a wrapper without a usable version probe.
+    pub fn from_executable(wine: PathBuf, runner: &dyn ProcessRunner) -> Self {
+        let mode = wine
+            .parent()
+            .filter(|bin| bin.ends_with("bin"))
+            .and_then(Path::parent)
+            .map(layout)
+            .filter(|mode| *mode != WineWow64Mode::Unknown)
+            .unwrap_or_else(host_layout);
+        let caps = Self::probe(Some(wine.clone()), mode, runner);
+        let wine_major = caps.version.as_deref().and_then(major).unwrap_or_default();
+        Self {
+            wine,
+            mode,
+            wine_major,
+        }
+    }
+
     pub fn discover(runner: &dyn ProcessRunner) -> Option<Self> {
         let caps = Self::detect(runner);
-        let wine_major = caps
-            .version
-            .as_deref()?
-            .strip_prefix("wine-")?
-            .split('.')
-            .next()?
-            .parse()
-            .ok()?;
+        let wine_major = major(caps.version.as_deref()?)?;
         Some(Self {
             wine: caps.executable?,
             mode: caps.wow64_mode,

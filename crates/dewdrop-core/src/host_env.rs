@@ -27,24 +27,21 @@ const ORIGINAL: &str = "APPIMAGE_ORIG_LD_LIBRARY_PATH";
 
 type Environment = BTreeMap<String, String>;
 
-pub fn scrub_external_env(mut base_env: Environment) -> Environment {
-    for &name in APPIMAGE_POLLUTED_ENVS {
-        base_env.remove(name);
-    }
-    if let Some(path) = base_env.remove(ORIGINAL).filter(|v| !v.is_empty()) {
-        base_env.insert("LD_LIBRARY_PATH".into(), path);
-    }
-    base_env
-}
-
 /// Scrub inherited variables before adding launcher-specific overrides.
 /// Removing by key preserves unrelated non-UTF-8 values in the host environment.
 pub fn apply_scrubbed_env(command: &mut Command) {
+    apply_appimage_env(command, |key| env::var_os(key));
+}
+
+fn apply_appimage_env(command: &mut Command, lookup: impl Fn(&str) -> Option<std::ffi::OsString>) {
+    if lookup("APPIMAGE").is_none() && lookup("APPDIR").is_none() {
+        return;
+    }
     for &name in APPIMAGE_POLLUTED_ENVS {
         command.env_remove(name);
     }
     command.env_remove(ORIGINAL);
-    if let Some(path) = env::var_os(ORIGINAL).filter(|v| !v.is_empty()) {
+    if let Some(path) = lookup(ORIGINAL).filter(|v| !v.is_empty()) {
         command.env("LD_LIBRARY_PATH", path);
     }
 }
@@ -97,25 +94,28 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn scrub_and_restore_only_nonempty_library_path() {
-        let mut env: Environment = APPIMAGE_POLLUTED_ENVS
-            .iter()
-            .map(|&k| (k.into(), "bad".into()))
-            .collect();
-        env.insert("PATH".into(), "/bin".into());
-        env.insert(ORIGINAL.into(), "".into());
-        assert_eq!(
-            scrub_external_env(env.clone()),
-            Environment::from([("PATH".into(), "/bin".into())])
-        );
-        env.insert(ORIGINAL.into(), "/host".into());
-        assert_eq!(
-            scrub_external_env(env),
-            Environment::from([
-                ("PATH".into(), "/bin".into()),
-                ("LD_LIBRARY_PATH".into(), "/host".into())
-            ])
-        );
+    fn only_appimage_launches_scrub_loader_variables() {
+        for marker in [None, Some("APPIMAGE"), Some("APPDIR")] {
+            let mut command = Command::new("wine");
+            command
+                .env("LD_PRELOAD", "overlay.so")
+                .env("LD_LIBRARY_PATH", "/custom");
+            apply_appimage_env(&mut command, |key| match key {
+                ORIGINAL => Some("/host".into()),
+                _ if Some(key) == marker => Some("".into()),
+                _ => None,
+            });
+            let vars: BTreeMap<_, _> = command.get_envs().collect();
+            let get = |key: &str| vars[std::ffi::OsStr::new(key)].and_then(|s| s.to_str());
+            if marker.is_some() {
+                assert_eq!(get("LD_PRELOAD"), None);
+                assert_eq!(get("LD_LIBRARY_PATH"), Some("/host"));
+                assert_eq!(get(ORIGINAL), None);
+            } else {
+                assert_eq!(get("LD_PRELOAD"), Some("overlay.so"));
+                assert_eq!(get("LD_LIBRARY_PATH"), Some("/custom"));
+            }
+        }
     }
 
     #[test]

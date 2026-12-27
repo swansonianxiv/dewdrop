@@ -14,6 +14,7 @@ fn main() -> iced::Result {
     iced::application(app::App::boot, app::App::update, app::App::view)
         .title("Dewdrop — Dragon Quest X Online")
         .theme(app::App::theme)
+        .scale_factor(app::App::scale_factor)
         .subscription(app::App::subscription)
         .font(theme::DOTGOTHIC16_TTF)
         .window(window::Settings {

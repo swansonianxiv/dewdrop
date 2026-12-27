@@ -12,8 +12,7 @@ rust-version = "1.89"
 iced = { version = "0.14", default-features = false }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 chrono = { version = "0.4", features = ["serde"] }
-futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "time"] }
 clap = { version = "4", features = ["derive"] }
 dirs = "6"

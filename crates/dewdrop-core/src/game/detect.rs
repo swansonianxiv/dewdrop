@@ -164,6 +164,9 @@ fn find_child_file(parent: &Path, expected: &str) -> Result<Option<PathBuf>> {
 }
 
 fn read_game_version(game: &Path) -> Option<String> {
+    if !real_dir(game).ok()? {
+        return None;
+    }
     let path = find_child_file(game, "Game.ver").ok()??;
     let file = open_regular(&path).ok()?;
     if file.metadata().ok()?.len() > 64 {
@@ -245,6 +248,14 @@ fn detect_in_drive_shallow(dir: &Path, depth: usize) -> Result<Option<DetectedIn
 }
 
 pub fn detect_dqx_in_prefix(prefix_dir: &Path) -> Result<Option<DetectedInstallation>> {
+    detect_in_prefix(prefix_dir, true)
+}
+
+fn detect_dqx_in_common_paths(prefix_dir: &Path) -> Result<Option<DetectedInstallation>> {
+    detect_in_prefix(prefix_dir, false)
+}
+
+fn detect_in_prefix(prefix_dir: &Path, walk: bool) -> Result<Option<DetectedInstallation>> {
     let prefix_dir = normalize_path(prefix_dir);
     if !real_dir(&prefix_dir)? {
         return Ok(None);
@@ -276,7 +287,7 @@ pub fn detect_dqx_in_prefix(prefix_dir: &Path) -> Result<Option<DetectedInstalla
                 return Ok(Some(installation));
             }
         }
-        if let Some(installation) = detect_in_drive_shallow(&drive, 0)? {
+        if walk && let Some(installation) = detect_in_drive_shallow(&drive, 0)? {
             return Ok(Some(installation));
         }
     }
@@ -289,7 +300,10 @@ fn has_real_drive_c(prefix: &Path) -> bool {
             && real_dir(&prefix.join("pfx/drive_c")).unwrap_or(false))
 }
 
+type Detector = fn(&Path) -> Result<Option<DetectedInstallation>>;
+
 fn record_if_installed(
+    detect: Detector,
     prefix: PathBuf,
     seen: &mut BTreeSet<PathBuf>,
     found: &mut Vec<DiscoveredInstall>,
@@ -304,7 +318,7 @@ fn record_if_installed(
     if !seen.insert(canonical) {
         return;
     }
-    if let Ok(Some(installation)) = detect_dqx_in_prefix(&prefix) {
+    if let Ok(Some(installation)) = detect(&prefix) {
         let easy_play_detected = detect_easy_play_data(&prefix).is_ok_and(|info| info.is_some());
         found.push(DiscoveredInstall {
             prefix_dir: prefix,
@@ -318,10 +332,18 @@ pub fn discover_installations_in_roots(
     prefix_dirs: &[PathBuf],
     container_dirs: &[PathBuf],
 ) -> Vec<DiscoveredInstall> {
+    discover_in_roots(prefix_dirs, container_dirs, detect_dqx_in_common_paths)
+}
+
+fn discover_in_roots(
+    prefix_dirs: &[PathBuf],
+    container_dirs: &[PathBuf],
+    detect_child: Detector,
+) -> Vec<DiscoveredInstall> {
     let mut seen = BTreeSet::new();
     let mut found = Vec::new();
     for prefix in prefix_dirs {
-        record_if_installed(prefix.clone(), &mut seen, &mut found);
+        record_if_installed(detect_dqx_in_prefix, prefix.clone(), &mut seen, &mut found);
     }
     for container in container_dirs {
         let container = normalize_path(container);
@@ -334,9 +356,7 @@ pub fn discover_installations_in_roots(
         let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         children.sort();
         for child in children {
-            if real_dir(&child).unwrap_or(false) {
-                record_if_installed(child, &mut seen, &mut found);
-            }
+            record_if_installed(detect_child, child, &mut seen, &mut found);
         }
     }
     found.sort_by(|a, b| a.prefix_dir.cmp(&b.prefix_dir));
@@ -425,7 +445,7 @@ pub fn resolve_prefix_selection(selected: &Path) -> Result<PrefixSelection> {
                 }
             }
         }
-        let matches = discover_installations_in_roots(&[], &containers);
+        let matches = discover_in_roots(&[], &containers, detect_dqx_in_prefix);
         match matches.len() {
             1 => {
                 return Ok(PrefixSelection::Prefix {
@@ -497,6 +517,20 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::hard_link(&target, &path).unwrap();
         assert_eq!(version(), None);
+    }
+
+    #[test]
+    fn version_allows_home_aliases_but_rejects_game_directory_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home_link");
+        symlink(tmp.path(), &home).unwrap();
+        let game = home.join("prefix/drive_c/Games/DRAGON QUEST X/Game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("Game.ver"), "8.1.0").unwrap();
+        assert_eq!(read_game_version(&game).as_deref(), Some("8.1.0"));
+        let link = home.join("alias");
+        symlink(game, &link).unwrap();
+        assert_eq!(read_game_version(&link), None);
     }
 
     #[test]
@@ -644,6 +678,22 @@ mod tests {
             resolve_prefix_selection(&standalone.join("Game")).unwrap(),
             PrefixSelection::StandaloneGame(info) if info.root_dir == standalone
         ));
+    }
+
+    #[test]
+    fn automatic_container_discovery_only_checks_common_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let container = tmp.path().join("compatdata");
+        let custom = container.join("1");
+        install(&custom.join("drive_c/one/two/three/custom"));
+        let common = container.join("2");
+        install(&common.join("pfx/drive_c/Games/DRAGON QUEST X"));
+        let found = discover_installations_in_roots(&[], std::slice::from_ref(&container));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].prefix_dir, common);
+        assert_eq!(discover_installations_in_roots(&[custom], &[]).len(), 1);
+        assert!(matches!(resolve_prefix_selection(&container).unwrap(),
+            PrefixSelection::MultiplePrefixes(items) if items.len() == 2));
     }
 
     #[test]

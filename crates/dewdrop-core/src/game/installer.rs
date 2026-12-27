@@ -3,16 +3,14 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
-use futures_util::StreamExt;
-use reqwest::{Client, Url, redirect};
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use tempfile::TempPath;
-use tokio::io::AsyncWriteExt;
 
 use super::detect::{DetectedInstallation, detect_dqx_in_prefix, metadata, real_dir, regular_file};
+use crate::http::{Client, Size};
 use crate::{
     CoreError, Result,
     archive::{self, ArchiveFormat, ArchiveLimits},
@@ -106,59 +104,25 @@ impl DownloadPolicy {
 }
 
 async fn download(dir: &Path, url: &str, policy: DownloadPolicy, limit: u64) -> Result<TempPath> {
-    let url = Url::parse(url)
-        .ok()
-        .filter(|url| policy.allows(url))
-        .ok_or(CoreError::InvalidDownloadUrl)?;
-    let transport = |e: reqwest::Error| CoreError::TrialDownload(e.without_url());
-    let builder = Client::builder()
-        .user_agent(concat!("Dewdrop/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
-        .referer(false)
-        .redirect(redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() <= 5 && policy.allows(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }));
-    #[cfg(test)]
-    let builder = if matches!(policy, DownloadPolicy::Loopback) {
-        builder.no_proxy()
-    } else {
-        builder
-    };
-    let response = builder
-        .build()
-        .map_err(transport)?
-        .get(url)
-        .send()
-        .await
-        .map_err(transport)?
-        .error_for_status()
-        .map_err(transport)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(CoreError::InvalidDownloadUrl);
-    }
-    if response.content_length().is_some_and(|n| n > limit) {
-        return Err(CoreError::TrialTooLarge { limit });
-    }
+    let client = Client::new(
+        20,
+        60,
+        5,
+        move |url| policy.allows(url),
+        CoreError::TrialDownload,
+    )?;
+    let request = client.get(url)?;
     let (file, part) = tempfile::Builder::new()
         .suffix(".part")
         .tempfile_in(dir)?
         .into_parts();
-    let mut file = tokio::fs::File::from_std(file);
-    let mut remaining = limit;
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(transport)?;
-        remaining = remaining
-            .checked_sub(chunk.len() as u64)
-            .ok_or(CoreError::TrialTooLarge { limit })?;
-        file.write_all(&chunk).await?;
-    }
-    file.flush().await?;
+    client
+        .download_to_file(
+            request,
+            Size::AtMost(limit, CoreError::TrialTooLarge { limit }),
+            file,
+        )
+        .await?;
     Ok(part)
 }
 
@@ -445,7 +409,10 @@ mod tests {
         io::{Cursor, Write},
         os::unix::fs::symlink,
     };
-    use tokio::{io::AsyncReadExt, net::TcpListener};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     fn fixture() -> (tempfile::TempDir, InstallCoordinator) {

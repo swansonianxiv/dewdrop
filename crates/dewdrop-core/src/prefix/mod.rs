@@ -14,7 +14,6 @@ use crate::{
     CoreError, Result,
     lock::PrefixLock,
     paths::{AppPaths, safe_remove_dir_within},
-    runtime::{CompatibilityBackend, LaunchRequest, ProcessRunner, SystemWineBackend},
 };
 
 #[derive(Debug, Serialize)]
@@ -117,30 +116,6 @@ impl PrefixManager {
         Self { paths }
     }
 
-    pub fn init_system_wine(
-        backend: &SystemWineBackend,
-        runner: &dyn ProcessRunner,
-        prefix_dir: &Path,
-        locale: Option<&str>,
-    ) -> Result<()> {
-        let spec = backend.build_launch_spec(&LaunchRequest {
-            executable: "wineboot".into(),
-            args: vec!["--init".into()],
-            prefix_dir: prefix_dir.into(),
-            locale: locale.map(str::to_owned),
-            ..Default::default()
-        })?;
-        if prefix_dir.is_symlink() {
-            return Err(CoreError::InvalidPath(prefix_dir.into()));
-        }
-        let _lock = PrefixLock::acquire(prefix_dir)?;
-        let status = runner.run(&spec)?.status_code;
-        if status != Some(0) {
-            return Err(CoreError::PrefixInitFailed { status });
-        }
-        Ok(())
-    }
-
     pub fn safe_delete_prefix(&self, profile: &str, confirm_easy_play_loss: bool) -> Result<()> {
         let root = self.paths.prefixes_dir();
         let prefix = self.paths.prefix_dir(profile)?;
@@ -158,41 +133,7 @@ impl PrefixManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::{FakeProcessRunner, ProcessOutput, WineWow64Mode};
     use std::os::unix::fs::symlink;
-
-    #[test]
-    fn wineboot_uses_backend_env_and_exclusive_lock() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("new prefix");
-        let runner = FakeProcessRunner::default();
-        let backend = SystemWineBackend {
-            wine: "/opt/wine".into(),
-            mode: WineWow64Mode::Multilib,
-            wine_major: 11,
-        };
-        let init = || PrefixManager::init_system_wine(&backend, &runner, &dir, Some("ja_JP.UTF-8"));
-        for code in [0, 1] {
-            runner.outputs.borrow_mut().push_back(Ok(ProcessOutput {
-                status_code: Some(code),
-                ..Default::default()
-            }));
-        }
-        init().unwrap();
-        assert!(matches!(
-            init(),
-            Err(CoreError::PrefixInitFailed { status: Some(1) })
-        ));
-        let _lock = PrefixLock::acquire(&dir).unwrap();
-        assert!(matches!(init(), Err(CoreError::PrefixLocked { .. })));
-        let spec = &runner.calls.borrow()[0];
-        assert_eq!(spec.program, backend.wine);
-        assert_eq!(spec.args, ["wineboot", "--init"]);
-        assert!(spec.scrub_appimage_env);
-        assert_eq!(spec.env["WINEPREFIX"], dir.to_str().unwrap());
-        assert_eq!(spec.env["WINEARCH"], "wow64");
-        assert_eq!(spec.env["LC_ALL"], "ja_JP.UTF-8");
-    }
 
     #[test]
     fn saves_guard_deletion_even_with_two_layouts() {

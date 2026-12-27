@@ -1,7 +1,7 @@
 use std::{
     error::Error,
     io::{self, IsTerminal, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use super::{
@@ -26,7 +26,7 @@ use dewdrop_core::{
         detect_dqx_in_prefix, resolve_prefix_selection,
     },
     hash::{verify_sha256, verify_sha512},
-    host_env::{SandboxKind, find_in_path},
+    host_env::SandboxKind,
     lock::PrefixLock,
     paths::AppPaths,
     prefix::{
@@ -36,8 +36,8 @@ use dewdrop_core::{
         snapshot::{create_snapshot, list_snapshots, restore_snapshot},
     },
     runtime::{
-        CompatibilityBackend, OsProcessRunner, RuntimeCatalog, RuntimeInstaller, SystemWineBackend,
-        UmuProtonBackend, WineWow64Mode, umu::discover_proton_installations,
+        OsProcessRunner, RuntimeCatalog, RuntimeInstaller, RuntimeState, SystemWineBackend,
+        UmuProtonBackend, resolve_backend,
     },
     session::{
         GameSessionSupervisor, LaunchMode, SessionLaunchOptions, SessionProcessRunner,
@@ -279,7 +279,14 @@ fn load_config(paths: &AppPaths) -> Result<AppConfig, Box<dyn Error>> {
 }
 
 fn resolve_target(target: Target) -> Result<(String, ProfileConfig), Box<dyn Error>> {
-    let mut config = load_config(&AppPaths::resolve()?)?;
+    resolve_target_in(&AppPaths::resolve()?, target)
+}
+
+fn resolve_target_in(
+    paths: &AppPaths,
+    target: Target,
+) -> Result<(String, ProfileConfig), Box<dyn Error>> {
+    let mut config = load_config(paths)?;
     let name = target.profile.unwrap_or(config.active_profile);
     let mut profile = config
         .profiles
@@ -291,61 +298,12 @@ fn resolve_target(target: Target) -> Result<(String, ProfileConfig), Box<dyn Err
     Ok((name, profile))
 }
 
-fn game_backend(profile: &ProfileConfig) -> Result<Box<dyn CompatibilityBackend>, Box<dyn Error>> {
-    match profile.backend {
-        BackendKind::UmuProton => {
-            let state = RuntimeInstaller::new(AppPaths::resolve()?).state()?;
-            let umu_run = match state.active_umu_id {
-                Some(id) => state
-                    .installed
-                    .get(&id)
-                    .ok_or("missing active UMU runtime")?
-                    .root
-                    .join("umu-run"),
-                None => find_in_path("umu-run", &[]).ok_or("umu-run not found")?,
-            };
-            let proton_path = match (&profile.proton_path, state.active_proton_id) {
-                (Some(path), _) => path.clone(),
-                (None, Some(id)) => state
-                    .installed
-                    .get(&id)
-                    .ok_or("missing active Proton runtime")?
-                    .root
-                    .clone(),
-                (None, None) => {
-                    discover_proton_installations(&[])
-                        .into_iter()
-                        .next()
-                        .ok_or("no Proton installation found")?
-                        .path
-                }
-            };
-            if !umu_run.is_absolute()
-                || !umu_run.is_file()
-                || !proton_path.is_absolute()
-                || !proton_path.join("proton").is_file()
-            {
-                return Err("invalid UMU or Proton path".into());
-            }
-            Ok(Box::new(UmuProtonBackend {
-                umu_run,
-                proton_path,
-            }))
-        }
-        BackendKind::SystemWine => {
-            let wine = match &profile.wine_path {
-                Some(path) if path.is_absolute() && path.is_file() => SystemWineBackend {
-                    wine: path.clone(),
-                    mode: WineWow64Mode::Unknown,
-                    wine_major: 0,
-                },
-                Some(_) => return Err("expected an absolute Wine executable path".into()),
-                None => {
-                    SystemWineBackend::discover(&OsProcessRunner).ok_or("could not detect Wine")?
-                }
-            };
-            Ok(Box::new(wine))
-        }
+fn runtime_state(backend: BackendKind) -> dewdrop_core::Result<Option<RuntimeState>> {
+    match backend {
+        BackendKind::UmuProton => RuntimeInstaller::new(AppPaths::resolve()?)
+            .state()
+            .map(Some),
+        BackendKind::SystemWine => Ok(None),
     }
 }
 
@@ -395,12 +353,16 @@ fn game(action: GameAction) -> Result<(), Box<dyn Error>> {
         }
     };
     let paths = AppPaths::resolve()?;
-    let (_, profile) = resolve_target(Target {
-        profile: name.map(str::to_owned),
-        prefix: None,
-    })?;
+    let (_, profile) = resolve_target_in(
+        &paths,
+        Target {
+            profile: name.map(str::to_owned),
+            prefix: None,
+        },
+    )?;
     let prefix = &profile.prefix_dir;
-    let backend = game_backend(&profile)?;
+    let state = runtime_state(profile.backend)?;
+    let backend = resolve_backend(&profile, state.as_ref(), &OsProcessRunner)?;
     let coordinator = InstallCoordinator::new(paths);
     let mut opts = InstallLaunchOptions {
         dxvk_device_filter: profile.dxvk_device_filter,
@@ -444,7 +406,7 @@ fn game(action: GameAction) -> Result<(), Box<dyn Error>> {
             );
             let installed = coordinator.run_trial_install(
                 backend.as_ref(),
-                &OsProcessRunner,
+                &SessionProcessRunner,
                 prefix,
                 &trial.installer_exe,
                 &opts,
@@ -454,7 +416,7 @@ fn game(action: GameAction) -> Result<(), Box<dyn Error>> {
         GameAction::Expand { installer_exe, .. } => {
             coordinator.run_expansion_install(
                 backend.as_ref(),
-                &OsProcessRunner,
+                &SessionProcessRunner,
                 prefix,
                 &installer_exe,
                 &opts,
@@ -756,6 +718,21 @@ pub(super) fn run(command: Command) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn resolve_export_format(output: &Path, explicit: Option<ReportFormat>) -> DiagnosticExportFormat {
+    use DiagnosticExportFormat::{Json, Text};
+    match explicit {
+        Some(ReportFormat::Json) => Json,
+        Some(ReportFormat::Text) => Text,
+        None if output
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json")) =>
+        {
+            Json
+        }
+        None => Text,
+    }
+}
+
 fn diagnostics(action: DiagnosticsAction) -> Result<(), Box<dyn Error>> {
     use DiagnosticExportFormat::{Json, Text};
     let (target, format, destination) = match action {
@@ -768,17 +745,7 @@ fn diagnostics(action: DiagnosticsAction) -> Result<(), Box<dyn Error>> {
             format,
             force,
         } => {
-            let format = match format {
-                Some(ReportFormat::Json) => Json,
-                Some(ReportFormat::Text) => Text,
-                None if output
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json")) =>
-                {
-                    Json
-                }
-                None => Text,
-            };
+            let format = resolve_export_format(&output, format);
             (target, format, Some((output, force)))
         }
     };
@@ -816,9 +783,11 @@ fn check(target: Target, json: bool) -> Result<(), Box<dyn Error>> {
         &OsProcessRunner,
     )?;
     // Host discovery cannot see every managed UMU or explicit profile path.
-    // Resolve these exactly as launch does without executing custom programs.
+    // Use the same runtime selection and version probes as launch.
     if profile.backend == BackendKind::UmuProton || profile.wine_path.is_some() {
-        match game_backend(&profile) {
+        match runtime_state(profile.backend)
+            .and_then(|state| resolve_backend(&profile, state.as_ref(), &OsProcessRunner))
+        {
             Ok(_) if report.game.is_some() && !report.ready_for_japanese_play => {
                 report
                     .warnings
@@ -915,7 +884,8 @@ fn launch(
     use_wined3d: bool,
     no_relaunch_prompt: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let backend = game_backend(&profile)?;
+    let state = runtime_state(profile.backend)?;
+    let backend = resolve_backend(&profile, state.as_ref(), &OsProcessRunner)?;
     let mut opts = SessionLaunchOptions {
         dxvk_device_filter: profile.dxvk_device_filter,
         dri_prime: profile.dri_prime,
@@ -1012,22 +982,100 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_refuses_local_saves_without_confirmation() {
-        let root =
-            std::env::temp_dir().join(format!("dewdrop-cli-uninstall-{}", std::process::id()));
+    fn export_format_honors_explicit_choice_over_extension() {
+        use DiagnosticExportFormat::{Json, Text};
+        for (name, explicit, expected) in [
+            ("report.json", None, Json),
+            ("report.JSON", None, Json),
+            ("report.txt", None, Text),
+            ("report", None, Text),
+            ("report.json", Some(ReportFormat::Text), Text),
+            ("report.txt", Some(ReportFormat::Json), Json),
+        ] {
+            assert_eq!(resolve_export_format(Path::new(name), explicit), expected);
+        }
+    }
+
+    fn test_paths(name: &str) -> (PathBuf, AppPaths) {
+        let root = std::env::temp_dir().join(format!("dewdrop-cli-{name}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let paths = || AppPaths::from_roots(&root, &root, &root, &root).unwrap();
-        let prefix = paths().prefix_dir("trial").unwrap();
+        let paths = AppPaths::from_roots(&root, &root, &root, &root).unwrap();
+        (root, paths)
+    }
+
+    #[test]
+    fn target_defaults_to_active_profile_and_recovers_backup() {
+        let (root, paths) = test_paths("target");
+        let (name, mut trial) = resolve_target_in(&paths, Target::default()).unwrap();
+        assert_eq!(name, "default");
+        assert_eq!(trial.prefix_dir, paths.prefix_dir("default").unwrap());
+        assert!(!paths.config_file().exists());
+
+        let mut config = load_config(&paths).unwrap();
+        trial.prefix_dir = paths.prefix_dir("trial").unwrap();
+        config.profiles.insert("trial".into(), trial.clone());
+        config.active_profile = "trial".into();
+        config.save_atomic(&paths.config_file()).unwrap();
+        config.active_profile = "default".into();
+        config.save_atomic(&paths.config_file()).unwrap();
+        fs::write(paths.config_file(), "invalid TOML").unwrap();
+        assert_eq!(
+            resolve_target_in(&paths, Target::default()).unwrap(),
+            ("trial".into(), trial)
+        );
+
+        let target = Target {
+            profile: Some("default".into()),
+            prefix: Some("local-prefix".into()),
+        };
+        let (name, profile) = resolve_target_in(&paths, target).unwrap();
+        assert_eq!(name, "default");
+        assert_eq!(
+            profile.prefix_dir,
+            std::env::current_dir().unwrap().join("local-prefix")
+        );
+        let missing = Target {
+            profile: Some("unknown".into()),
+            prefix: None,
+        };
+        assert_eq!(
+            resolve_target_in(&paths, missing).unwrap_err().to_string(),
+            "unknown game profile"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn uninstall_refuses_custom_prefix_even_with_confirmation() {
+        let (root, paths) = test_paths("custom");
+        let managed = paths.prefix_dir("default").unwrap();
+        let external = root.join("external");
+        fs::create_dir_all(&managed).unwrap();
+        fs::create_dir(&external).unwrap();
+        let mut config = AppConfig::new(&paths).unwrap();
+        config.profiles.get_mut("default").unwrap().prefix_dir = external.clone();
+        config.save_atomic(&paths.config_file()).unwrap();
+        let err = uninstall(paths, "default", true).unwrap_err();
+        assert!(err.to_string().contains("custom prefix"));
+        assert!(external.is_dir() && managed.is_dir());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn uninstall_refuses_local_saves_without_confirmation() {
+        let (root, paths) = test_paths("uninstall");
+        let prefix = paths.prefix_dir("trial").unwrap();
         let save = prefix.join("drive_c/users/test/Documents/My Games/DRAGON QUEST X/save");
         fs::create_dir_all(save.parent().unwrap()).unwrap();
         fs::write(&save, []).unwrap();
-        let error = uninstall(paths(), "trial", false).unwrap_err();
+        let error = uninstall(paths, "trial", false).unwrap_err();
         assert!(matches!(
             error.downcast_ref::<CoreError>(),
             Some(CoreError::EasyPlayDataPresent { .. })
         ));
         assert!(save.is_file());
-        uninstall(paths(), "trial", true).unwrap();
+        let paths = AppPaths::from_roots(&root, &root, &root, &root).unwrap();
+        uninstall(paths, "trial", true).unwrap();
         assert!(!prefix.exists());
         fs::remove_dir_all(root).unwrap();
     }

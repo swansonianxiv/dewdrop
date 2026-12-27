@@ -5,12 +5,11 @@ pub mod redact;
 use std::{
     fs::{self, File},
     io::{self, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use rustix::fs::{
-    AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, ResolveFlags, openat, openat2,
-    renameat_with, statat, unlinkat,
+    AtFlags, FileType, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat,
 };
 use serde::Serialize;
 
@@ -19,6 +18,7 @@ use crate::{
     clarity::ClpkDigestStatus,
     config::{BackendKind, ProfileConfig, TranslationProviderKind},
     host_env::SandboxKind,
+    paths::{fd_path, is_protected_path, open_beneath, open_root},
     prefix::deps::DiskSpaceStatus,
     runtime::{ProcessRunner, ProtonSource, RuntimeState, WineWow64Mode},
     session::{PreflightSummary, run_preflight_check},
@@ -257,22 +257,23 @@ pub fn collect_diagnostics(
     // Discovery alone can miss managed runtimes or report a working system
     // fallback even when the selected profile points at a missing executable.
     let available = |path: &Path| path.is_absolute() && check_path(path).is_ok() && path.is_file();
+    if let Some(id) = &state.active_umu_id {
+        check.umu_caps.executable = state
+            .installed
+            .get(id)
+            .map(|runtime| runtime.root.join("umu-run"))
+            .filter(|path| available(path));
+        check.umu_caps.version = state
+            .installed
+            .get(id)
+            .and_then(|runtime| runtime.version.clone());
+    }
     let runtime_available = match profile.backend {
         BackendKind::SystemWine => profile
             .wine_path
             .as_deref()
             .map_or(check.wine_caps.executable.is_some(), available),
         BackendKind::UmuProton => {
-            let umu =
-                state
-                    .active_umu_id
-                    .as_ref()
-                    .map_or(check.umu_caps.executable.is_some(), |id| {
-                        state
-                            .installed
-                            .get(id)
-                            .is_some_and(|r| available(&r.root.join("umu-run")))
-                    });
             let proton = if let Some(path) = &profile.proton_path {
                 available(&path.join("proton"))
             } else if let Some(id) = &state.active_proton_id {
@@ -283,7 +284,7 @@ pub fn collect_diagnostics(
             } else {
                 !check.umu_caps.proton_builds.is_empty()
             };
-            umu && proton
+            check.umu_caps.executable.is_some() && proton
         }
     };
     check.ready_for_japanese_play = check.game.is_some() && runtime_available;
@@ -378,15 +379,14 @@ impl DiagnosticReport {
             || crate::paths::default_dqx_dir(&check.prefix_dir),
             |g| g.root_dir.clone(),
         );
+        let prefix = open_root(&check.prefix_dir, OFlags::PATH).ok();
+        let relative_root = root.strip_prefix(&check.prefix_dir).ok();
         let present = |relative: &str| {
-            openat2(
-                CWD,
-                root.join(relative),
-                OFlags::PATH | OFlags::CLOEXEC,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS,
-            )
-            .is_ok_and(|fd| File::from(fd).metadata().is_ok_and(|meta| meta.is_file()))
+            let (Some(prefix), Some(root)) = (&prefix, relative_root) else {
+                return false;
+            };
+            open_beneath(prefix, &root.join(relative), OFlags::PATH, Mode::empty())
+                .is_ok_and(|file| file.metadata().is_ok_and(|meta| meta.is_file()))
         };
         let game = GameSummary {
             installed: check.game.is_some(),
@@ -583,17 +583,8 @@ pub fn format_text_preview(report: &DiagnosticReport) -> String {
 }
 
 fn check_path(path: &Path) -> Result<()> {
-    let mut clarity = false;
-    for part in std::path::absolute(path)?.components() {
-        let name = part.as_os_str();
-        if part == Component::ParentDir
-            || name.eq_ignore_ascii_case("user_settings.ini")
-            || name.eq_ignore_ascii_case("machine-id")
-            || (clarity && name.eq_ignore_ascii_case("cache"))
-        {
-            return Err(CoreError::InvalidConfig("unsafe diagnostics path"));
-        }
-        clarity = name.eq_ignore_ascii_case("dqxclarity");
+    if is_protected_path(path, true) {
+        return Err(CoreError::InvalidConfig("unsafe diagnostics path"));
     }
     Ok(())
 }
@@ -604,16 +595,9 @@ fn export_directory(output: &Path) -> Result<File> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    Ok(File::from(
-        openat2(
-            CWD,
-            parent,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )
-        .map_err(io::Error::from)?,
-    ))
+    let dir = open_root(parent, OFlags::RDONLY)?;
+    check_path(&fs::read_link(fd_path(&dir))?)?;
+    Ok(dir)
 }
 
 pub fn export_report(
@@ -703,7 +687,7 @@ mod tests {
         runner
             .outputs
             .borrow_mut()
-            .extend((0..10).map(|_| Ok(ProcessOutput::default())));
+            .extend((0..5).map(|_| Ok(ProcessOutput::default())));
         runner
     }
 
@@ -1036,6 +1020,63 @@ mod tests {
             Err(rustix::io::Errno::WOULDBLOCK)
         );
         assert!(!prefix.join(crate::lock::PREFIX_LOCK_FILE).exists());
+    }
+
+    #[test]
+    fn managed_umu_and_game_are_detected_below_a_home_alias() {
+        use crate::runtime::{InstalledRuntime, RuntimeProvider};
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        symlink(tmp.path(), &home).unwrap();
+        let prefix = home.join("prefix");
+        let game = crate::paths::default_dqx_dir(&prefix);
+        for file in ["Boot/DQXBoot.exe", "Game/DQXGame.exe"] {
+            let path = game.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let mut profile = profile(&prefix);
+        profile.backend = BackendKind::UmuProton;
+        profile.proton_path = Some(home.clone());
+        fs::write(home.join("proton"), []).unwrap();
+        let runtime = InstalledRuntime {
+            id: "managed".into(),
+            root: home.clone(),
+            provider: RuntimeProvider::UmuZipapp,
+            version: None,
+            required_steamrt_appid: None,
+            installed_at: chrono::Utc::now(),
+        };
+        let mut state = RuntimeState {
+            active_umu_id: Some(runtime.id.clone()),
+            ..Default::default()
+        };
+        state.installed.insert(runtime.id.clone(), runtime);
+        let collect =
+            || collect_diagnostics(&profile, &state, SandboxKind::None, &runner()).unwrap();
+        assert!(!collect().readiness.ready_for_japanese_play);
+        fs::write(home.join("umu-run"), []).unwrap();
+        let report = collect();
+        assert!(report.game.boot_present && report.game.game_exe_present);
+        assert!(report.runtime.umu_available && report.readiness.ready_for_japanese_play);
+        let output = prefix.join("report");
+        export_report(&report, &output, DiagnosticExportFormat::Json, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(output).unwrap(),
+            format_json_preview(&report).unwrap()
+        );
+    }
+
+    #[test]
+    fn export_rejects_an_alias_hiding_a_protected_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let private = dir.join("dqxclarity/cache/child");
+        fs::create_dir_all(&private).unwrap();
+        symlink(dir.join("dqxclarity/cache"), dir.join("alias")).unwrap();
+        let dest = dir.join("alias/child/report");
+        assert!(export_report(&report(dir), &dest, DiagnosticExportFormat::Json, false).is_err());
+        assert!(!private.join("report").exists());
     }
 
     #[test]

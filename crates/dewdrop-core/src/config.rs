@@ -58,6 +58,8 @@ pub struct ProfileConfig {
     pub ui_headings: UiHeadingStyle,
     #[serde(default = "default_true")]
     pub ui_pixel_font: bool,
+    #[serde(default)]
+    pub ui_scale: UiScale,
     #[serde(
         default,
         rename = "show_mascot",
@@ -92,6 +94,64 @@ pub enum UiHeadingStyle {
     ModernSans,
     RetroMono,
     DotGothic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiScale {
+    Compact,
+    #[default]
+    Normal,
+    Comfortable,
+    Large,
+    ExtraLarge,
+}
+
+impl UiScale {
+    pub const ALL: [Self; 5] = [
+        Self::Compact,
+        Self::Normal,
+        Self::Comfortable,
+        Self::Large,
+        Self::ExtraLarge,
+    ];
+
+    pub const fn factor(self) -> f32 {
+        match self {
+            Self::Compact => 0.90,
+            Self::Normal => 1.00,
+            Self::Comfortable => 1.10,
+            Self::Large => 1.25,
+            Self::ExtraLarge => 1.40,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "90%",
+            Self::Normal => "100%",
+            Self::Comfortable => "110%",
+            Self::Large => "125%",
+            Self::ExtraLarge => "140%",
+        }
+    }
+
+    pub const fn step_up(self) -> Self {
+        match self {
+            Self::Compact => Self::Normal,
+            Self::Normal => Self::Comfortable,
+            Self::Comfortable => Self::Large,
+            Self::Large | Self::ExtraLarge => Self::ExtraLarge,
+        }
+    }
+
+    pub const fn step_down(self) -> Self {
+        match self {
+            Self::Compact | Self::Normal => Self::Compact,
+            Self::Comfortable => Self::Normal,
+            Self::Large => Self::Comfortable,
+            Self::ExtraLarge => Self::Large,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +201,7 @@ impl AppConfig {
             ui_frame: UiWindowFrame::default(),
             ui_headings: UiHeadingStyle::default(),
             ui_pixel_font: true,
+            ui_scale: UiScale::default(),
             _legacy_show_mascot: (),
             translation_provider: TranslationProviderKind::None,
         };
@@ -391,6 +452,7 @@ mod tests {
                     && !line.starts_with("ui_frame")
                     && !line.starts_with("ui_headings")
                     && !line.starts_with("ui_pixel_font")
+                    && !line.starts_with("ui_scale")
                     && !line.starts_with("show_mascot")
             })
             .collect::<Vec<_>>()
@@ -409,6 +471,7 @@ mod tests {
         assert_eq!(lp.ui_frame, UiWindowFrame::ClassicBevel);
         assert_eq!(lp.ui_headings, UiHeadingStyle::ModernSans);
         assert!(lp.ui_pixel_font);
+        assert_eq!(lp.ui_scale, UiScale::Normal);
         let default = config.profiles.get_mut("default").unwrap();
         default.clarity_autorun = true;
         default.show_banners = false;
@@ -416,6 +479,7 @@ mod tests {
         default.ui_frame = UiWindowFrame::Minimal;
         default.ui_headings = UiHeadingStyle::RetroMono;
         default.ui_pixel_font = false;
+        default.ui_scale = UiScale::Large;
         config.save_atomic(&path).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("show_mascot"));
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {
@@ -429,6 +493,7 @@ mod tests {
         assert_eq!(rp.ui_frame, UiWindowFrame::Minimal);
         assert_eq!(rp.ui_headings, UiHeadingStyle::RetroMono);
         assert!(!rp.ui_pixel_font);
+        assert_eq!(rp.ui_scale, UiScale::Large);
         config.profiles.get_mut("default").unwrap().ui_headings = UiHeadingStyle::DotGothic;
         config.save_atomic(&path).unwrap();
         let reloaded = match AppConfig::load_or_recover(&path).unwrap().unwrap() {

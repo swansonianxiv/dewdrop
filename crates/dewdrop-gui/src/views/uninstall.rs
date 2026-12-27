@@ -1,6 +1,6 @@
 use super::{
+    expanded_help_panel, help_icon,
     icons::{self, Icon},
-    inset_help,
 };
 use crate::app::{HelpTopic, Job, Message, Screen, Setup};
 use iced::{
@@ -22,18 +22,30 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .color(t.muted),
             t.subtle_divider(),
-            t.body(
-                "Removed: game files, compatibility folder, isolated DQXClarity, and local Easy Play saves in this folder.",
-                13,
-            )
-            .color(t.muted),
-            t.body(
-                "Kept safe: Dewdrop itself, your saved launcher settings, and any folders outside this path.",
-                13,
-            )
-            .color(t.muted),
+            row![
+                icons::icon(Icon::Uninstall, t.red, 15),
+                t.body(
+                    "Removed: game files, compatibility folder, isolated DQXClarity, and local Easy Play saves in this folder.",
+                    13,
+                )
+                .color(t.muted)
+                .width(Fill),
+            ]
+            .spacing(10)
+            .align_y(Center),
+            row![
+                icons::icon(Icon::Shield, t.green, 15),
+                t.body(
+                    "Kept safe: Dewdrop itself, your saved launcher settings, and any folders outside this path.",
+                    13,
+                )
+                .color(t.muted)
+                .width(Fill),
+            ]
+            .spacing(10)
+            .align_y(Center),
         ]
-        .spacing(8)
+        .spacing(10)
     )]
     .spacing(16);
 
@@ -47,15 +59,16 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
             row![
                 icons::icon(Icon::Alert, t.red, 16),
                 t.heading(format!("Easy Play data found ({count_label})"), 16),
+                help_icon(t, HelpTopic::EasyPlay, s.expanded_help),
             ]
             .spacing(8)
             .align_y(Center),
-            inset_help(t,
+            t.body(
                 "Deleting this folder permanently erases unregistered Easy Play characters. Metadata snapshots do not include saves.",
-                HelpTopic::EasyPlay,
-                s.expanded_help,
-            ),
+                13,
+            ).color(t.ivory),
         ]
+        .extend(expanded_help_panel(t, HelpTopic::EasyPlay, s.expanded_help))
         .spacing(12);
         if s.managed() {
             warning = warning.push(t.switch(
@@ -111,6 +124,7 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         (!s.busy()).then_some(Message::Screen(Screen::Home)),
         false,
     );
+    let needs_easy_play_ack = check.report.easy_play.is_some() && !s.accept_loss && !s.armed;
     let controls = if s.armed {
         row![
             cancel,
@@ -119,12 +133,16 @@ pub fn view(s: &Setup) -> Element<'_, Message> {
         ]
         .align_y(Center)
     } else {
-        row![
-            t.danger("Review Removal", s.can_arm().then_some(Message::ArmDelete)),
-            space().width(Fill),
-            cancel
-        ]
-        .align_y(Center)
+        let mut left = row![t.danger("Review Removal", s.can_arm().then_some(Message::ArmDelete))]
+            .spacing(12)
+            .align_y(Center);
+        if needs_easy_play_ack {
+            left = left.push(
+                t.body("Confirm the Easy Play switch above to unlock removal.", 12)
+                    .color(t.muted),
+            );
+        }
+        row![left, space().width(Fill), cancel].align_y(Center)
     };
     let title = if s.armed {
         "Permanently delete this entire folder?"

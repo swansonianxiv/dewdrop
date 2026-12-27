@@ -5,7 +5,7 @@ use crate::{
 };
 use dewdrop_core::config::{ProfileConfig, UiHeadingStyle, UiTheme, UiWindowFrame};
 use iced::{
-    Background, Border, Center, Color, Element, Fill, Font, Shadow, Theme, color, font,
+    Background, Border, Center, Color, Element, Fill, Font, Shadow, Theme, Vector, color, font,
     theme::{Palette, palette::mix},
     widget::{
         Button, Container, Text, TextInput, button, column, container, row, scrollable, space, svg,
@@ -46,12 +46,12 @@ pub fn theme_label(preset: UiTheme) -> &'static str {
 
 pub fn theme_summary(preset: UiTheme) -> &'static str {
     match preset {
-        UiTheme::TwilightIndigo => "Midnight indigo with warm ivory text and gold accents",
-        UiTheme::MateriaBlue => "Deep blue gradients with cyan details and lemon yellow accents",
-        UiTheme::MakoEmerald => "Emerald gradients with mint details and bright yellow accents",
-        UiTheme::RoyalCrimson => "Crimson gradients with rose details and warm gold accents",
-        UiTheme::TavernUmber => "Dark wood tones with parchment text and brass accents",
-        UiTheme::ClassicRetro => "Near-black windows with crisp white text and pale gold accents",
+        UiTheme::TwilightIndigo => "Midnight indigo with warm ivory text and sky blue accents",
+        UiTheme::MateriaBlue => "Deep blue gradients with luminous cyan accents",
+        UiTheme::MakoEmerald => "Emerald gradients with luminous mint accents",
+        UiTheme::RoyalCrimson => "Crimson gradients with soft rose accents",
+        UiTheme::TavernUmber => "Dark wood tones with parchment text and copper accents",
+        UiTheme::ClassicRetro => "Near-black windows with crisp white text and sky blue accents",
     }
 }
 
@@ -159,9 +159,9 @@ impl UiStyle {
                     ivory,
                     muted: color!(0xB0B8CA),
                     subtle: color!(0x909CB6),
-                    gold: color!(0xE9C45A),
-                    gold_hover: color!(0xF4D57A),
-                    gold_press: color!(0xCFA742),
+                    gold: color!(0x6CB4EE),
+                    gold_hover: color!(0x8AC7F6),
+                    gold_press: color!(0x5099D6),
                     green: color!(0x62CE96),
                     amber: color!(0xE8AF58),
                     red: color!(0xE57873),
@@ -195,9 +195,9 @@ impl UiStyle {
                     ivory,
                     muted: color!(0xC6D8F6),
                     subtle: color!(0x92CAF0),
-                    gold: color!(0xF2E24B),
-                    gold_hover: color!(0xFFF07A),
-                    gold_press: color!(0xD4C334),
+                    gold: color!(0x5EE6F5),
+                    gold_hover: color!(0x8CF0FA),
+                    gold_press: color!(0x3EC5D6),
                     green: color!(0x5CE46C),
                     amber: color!(0xF4BA4A),
                     red: color!(0xF06464),
@@ -231,9 +231,9 @@ impl UiStyle {
                     ivory,
                     muted: color!(0xBFE2D7),
                     subtle: color!(0x91D1C0),
-                    gold: color!(0xF0DE52),
-                    gold_hover: color!(0xFCF07E),
-                    gold_press: color!(0xCFB834),
+                    gold: color!(0x6CEBC4),
+                    gold_hover: color!(0x94F5D7),
+                    gold_press: color!(0x4ACAA4),
                     green: color!(0x68E39A),
                     amber: color!(0xF0BA52),
                     red: color!(0xEE7474),
@@ -267,9 +267,9 @@ impl UiStyle {
                     ivory,
                     muted: color!(0xE0C4CA),
                     subtle: color!(0xCCA4AD),
-                    gold: color!(0xF2CB63),
-                    gold_hover: color!(0xFADC86),
-                    gold_press: color!(0xD1AA42),
+                    gold: color!(0xF5A3B7),
+                    gold_hover: color!(0xFAC0CE),
+                    gold_press: color!(0xD98298),
                     green: color!(0x72DA9B),
                     amber: color!(0xF2B65A),
                     red: color!(0xF27B78),
@@ -303,9 +303,9 @@ impl UiStyle {
                     ivory,
                     muted: color!(0xC9BDAD),
                     subtle: color!(0xB4A897),
-                    gold: color!(0xEAB949),
-                    gold_hover: color!(0xF5CE72),
-                    gold_press: color!(0xC99832),
+                    gold: color!(0xE59A6E),
+                    gold_hover: color!(0xF0B48E),
+                    gold_press: color!(0xC87E52),
                     green: color!(0x6FD096),
                     amber: color!(0xEEB052),
                     red: color!(0xEB7A74),
@@ -339,9 +339,9 @@ impl UiStyle {
                     ivory,
                     muted: color!(0xC6C8D4),
                     subtle: color!(0xA2A6BC),
-                    gold: color!(0xF6D577),
-                    gold_hover: color!(0xFFF0A8),
-                    gold_press: color!(0xDAB765),
+                    gold: color!(0x84BFFF),
+                    gold_hover: color!(0xA8D4FF),
+                    gold_press: color!(0x64A1E6),
                     green: color!(0x86DBA2),
                     amber: color!(0xF8B865),
                     red: color!(0xFF8C84),
@@ -372,6 +372,27 @@ impl UiStyle {
         )
     }
 
+    /// Lifts small text sizes for readability and aligns DotGothic16 closer to its native 16 px grid.
+    const fn text_size(self, base: u32) -> u32 {
+        if self.full_pixel_font {
+            match base {
+                ..=12 => 14,
+                13 => 15,
+                14 => 16,
+                15 => 16,
+                16 => 18,
+                _ => base + 2,
+            }
+        } else {
+            match base {
+                ..=14 => base + 1,
+                15 => 16,
+                16 => 17,
+                _ => base + 1,
+            }
+        }
+    }
+
     pub fn heading<'a>(&self, label: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
         let font = if self.full_pixel_font {
             DOTGOTHIC16_FONT
@@ -388,7 +409,7 @@ impl UiStyle {
                 UiHeadingStyle::DotGothic => DOTGOTHIC16_FONT,
             }
         };
-        text(label.into()).size(size).font(font)
+        text(label.into()).size(self.text_size(size)).font(font)
     }
 
     pub fn label<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
@@ -400,11 +421,13 @@ impl UiStyle {
                 ..Font::DEFAULT
             }
         };
-        text(value.into()).size(size).font(font)
+        text(value.into()).size(self.text_size(size)).font(font)
     }
 
     pub fn body<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        let widget = text(value.into()).size(size);
+        let widget = text(value.into())
+            .size(self.text_size(size))
+            .line_height(text::LineHeight::Relative(1.45));
         if self.full_pixel_font {
             widget.font(DOTGOTHIC16_FONT)
         } else {
@@ -414,15 +437,17 @@ impl UiStyle {
 
     /// Keeps Latin macrons (`ā ē ī ō ū`) crisp even when DotGothic16 full UI is enabled.
     pub fn romaji<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        text(value.into()).size(size).font(Font::DEFAULT)
+        text(value.into()).size(size + 1).font(Font::DEFAULT)
     }
 
     pub fn mono<'a>(self, value: impl Into<std::borrow::Cow<'a, str>>, size: u32) -> Text<'a> {
-        text(value.into()).size(size).font(if self.full_pixel_font {
-            DOTGOTHIC16_FONT
-        } else {
-            Font::MONOSPACE
-        })
+        text(value.into())
+            .size(self.text_size(size))
+            .font(if self.full_pixel_font {
+                DOTGOTHIC16_FONT
+            } else {
+                Font::MONOSPACE
+            })
     }
 
     pub fn brand(&self) -> Element<'static, Message> {
@@ -466,11 +491,22 @@ impl UiStyle {
             )),
             None => Background::Color(self.card),
         };
+        let card_shadow = Shadow {
+            color: Color::from_rgba(0., 0., 0., 0.16),
+            offset: Vector::new(0., 2.),
+            blur_radius: 6.,
+        };
         let (padding, width, radius) = match self.frame {
             UiWindowFrame::Minimal => {
-                return Self::frame_panel(content, background, self.line, 10.)
-                    .padding(20)
-                    .width(Fill);
+                let line = self.line;
+                return container(content).padding(20).width(Fill).style(move |_| {
+                    container::Style {
+                        background: Some(background),
+                        border: edge(line, 10.),
+                        shadow: card_shadow,
+                        ..Default::default()
+                    }
+                });
             }
             UiWindowFrame::ClassicBevel if self.card_gradient.is_some() => (2u16, 2., 10.),
             UiWindowFrame::ClassicBevel => (3, 1.5, 12.),
@@ -495,6 +531,7 @@ impl UiStyle {
             .style(move |_| container::Style {
                 background: Some(recess.into()),
                 border,
+                shadow: card_shadow,
                 ..Default::default()
             })
     }
@@ -504,7 +541,160 @@ impl UiStyle {
         text_label: impl Into<std::borrow::Cow<'a, str>>,
         accent: Color,
     ) -> Container<'a, Message> {
+        let a = 0.10;
+        let bg = Color::from_rgb(
+            self.inset.r * (1. - a) + accent.r * a,
+            self.inset.g * (1. - a) + accent.g * a,
+            self.inset.b * (1. - a) + accent.b * a,
+        );
         container(self.label(text_label, 12).color(accent))
+            .padding([3, 9])
+            .style(move |_| container::Style {
+                background: Some(bg.into()),
+                border: edge(accent.scale_alpha(0.36), 6.),
+                ..Default::default()
+            })
+    }
+
+    pub fn radio_dot<'a>(self, selected: bool) -> Container<'a, Message> {
+        let dot: Element<'a, Message> = if selected {
+            container(space())
+                .width(8)
+                .height(8)
+                .style(move |_| container::Style {
+                    background: Some(self.gold.into()),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.,
+                        radius: 4.into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
+        } else {
+            space().into()
+        };
+        container(dot)
+            .width(16)
+            .height(16)
+            .center_x(16)
+            .center_y(16)
+            .style(move |_| container::Style {
+                background: Some(
+                    if selected {
+                        self.gold.scale_alpha(0.12)
+                    } else {
+                        self.inset
+                    }
+                    .into(),
+                ),
+                border: Border {
+                    color: if selected { self.gold } else { self.hover_line },
+                    width: 1.5,
+                    radius: 8.into(),
+                },
+                ..Default::default()
+            })
+    }
+
+    pub fn segmented_bar<'a>(
+        self,
+        content: impl Into<Element<'a, Message>>,
+    ) -> Container<'a, Message> {
+        container(content)
+            .padding(4)
+            .style(move |_| container::Style {
+                background: Some(self.inset.into()),
+                border: edge(self.line, 8.),
+                ..Default::default()
+            })
+    }
+
+    pub fn segmented_tab<'a>(
+        self,
+        text_label: &'a str,
+        selected: bool,
+        msg: Option<Message>,
+    ) -> Button<'a, Message> {
+        button(self.label(text_label, 13).align_x(Center))
+            .padding([7, 12])
+            .on_press_maybe(msg)
+            .style(move |_, status| {
+                use button::Status::*;
+                let (bg, fg, border_color) = match (status, selected) {
+                    (Pressed, true) => (
+                        Some(self.gold.scale_alpha(0.20).into()),
+                        self.gold,
+                        self.gold.scale_alpha(0.65),
+                    ),
+                    (Hovered, true) => (
+                        Some(self.gold.scale_alpha(0.18).into()),
+                        self.gold,
+                        self.gold.scale_alpha(0.65),
+                    ),
+                    (_, true) => (
+                        Some(self.gold.scale_alpha(0.14).into()),
+                        self.gold,
+                        self.gold.scale_alpha(0.55),
+                    ),
+                    (Pressed, false) => (Some(self.press_bg.into()), self.ivory, self.line),
+                    (Hovered, false) => {
+                        (Some(self.hover_bg.into()), self.ivory, Color::TRANSPARENT)
+                    }
+                    (Disabled, false) => (None, self.subtle, Color::TRANSPARENT),
+                    (Active, false) => (None, self.muted, Color::TRANSPARENT),
+                };
+                button::Style {
+                    background: bg,
+                    text_color: fg,
+                    border: edge(border_color, 5.),
+                    ..Default::default()
+                }
+            })
+    }
+
+    pub fn theme_chip<'a>(
+        self,
+        preset: UiTheme,
+        selected: bool,
+        msg: Option<Message>,
+    ) -> Button<'a, Message> {
+        let preview = Self::new(preset, self.frame, self.headings, self.full_pixel_font);
+        let bg_swatch = preview.card;
+        let accent_swatch = preview.gold;
+        let frame_swatch = preview.frame_outer;
+        let swatch =
+            container(
+                container(space())
+                    .width(5)
+                    .height(5)
+                    .style(move |_| container::Style {
+                        background: Some(accent_swatch.into()),
+                        border: Border {
+                            color: Color::TRANSPARENT,
+                            width: 0.,
+                            radius: 2.5.into(),
+                        },
+                        ..Default::default()
+                    }),
+            )
+            .width(14)
+            .height(14)
+            .center_x(14)
+            .center_y(14)
+            .style(move |_| container::Style {
+                background: Some(bg_swatch.into()),
+                border: edge(frame_swatch, 3.5),
+                ..Default::default()
+            });
+        button(
+            row![swatch, self.label(theme_label(preset), 13)]
+                .spacing(6)
+                .align_y(Center),
+        )
+        .padding([7, 9])
+        .on_press_maybe(msg)
+        .style(move |_, status| self.chip_style(status, selected))
     }
 
     pub fn sidebar<'a>(self, content: impl Into<Element<'a, Message>>) -> Container<'a, Message> {
@@ -518,7 +708,7 @@ impl UiStyle {
                     ..Default::default()
                 })
         ])
-        .width(240)
+        .width(228)
         .height(Fill)
         .style(move |_| container::Style {
             background: Some(self.rail.into()),
@@ -540,8 +730,21 @@ impl UiStyle {
         } else {
             self.subtle
         };
+        let indicator = container(space())
+            .width(3)
+            .height(16)
+            .style(move |_| container::Style {
+                background: selected.then_some(self.gold.into()),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.,
+                    radius: 2.into(),
+                },
+                ..Default::default()
+            });
         button(
             row![
+                indicator,
                 container(icons::icon(kind, icon_tint, 16))
                     .width(20)
                     .align_x(Center),
@@ -550,18 +753,28 @@ impl UiStyle {
             .spacing(10)
             .align_y(Center),
         )
-        .padding([8, 12])
+        .padding([8, 10])
         .width(Fill)
         .on_press_maybe(msg)
         .style(move |_, status| {
             use button::Status::*;
             let (bg, fg, border_color) = match (status, selected) {
-                (Pressed, _) => (Some(self.press_bg.into()), self.ivory, self.line),
+                (Pressed, true) => (
+                    Some(self.gold.scale_alpha(0.20).into()),
+                    self.gold,
+                    self.gold.scale_alpha(0.68),
+                ),
+                (Hovered, true) => (
+                    Some(self.gold.scale_alpha(0.18).into()),
+                    self.gold,
+                    self.gold.scale_alpha(0.65),
+                ),
                 (_, true) => (
                     Some(self.gold.scale_alpha(0.14).into()),
                     self.gold,
                     self.gold.scale_alpha(0.55),
                 ),
+                (Pressed, false) => (Some(self.press_bg.into()), self.ivory, self.line),
                 (Hovered, false) => (Some(self.hover_bg.into()), self.ivory, Color::TRANSPARENT),
                 (Disabled, false) => (None, self.subtle, Color::TRANSPARENT),
                 (Active, false) => (None, self.muted, Color::TRANSPARENT),
@@ -651,8 +864,12 @@ impl UiStyle {
                     self.ivory
                 },
                 background: Some(
-                    if pressed {
+                    if pressed && selected {
+                        self.gold.scale_alpha(0.20)
+                    } else if pressed {
                         self.press_bg
+                    } else if hovered && selected {
+                        self.gold.scale_alpha(0.17)
                     } else if selected {
                         self.gold.scale_alpha(0.12)
                     } else if hovered {
@@ -663,7 +880,9 @@ impl UiStyle {
                     .into(),
                 ),
                 border: edge(
-                    if selected {
+                    if selected && (hovered || pressed) {
+                        self.gold.scale_alpha(0.78)
+                    } else if selected {
                         self.gold.scale_alpha(0.60)
                     } else if hovered || pressed {
                         self.hover_line
@@ -690,6 +909,61 @@ impl UiStyle {
             .style(self.tile(selected, self.inset, 8.))
     }
 
+    fn chip_style(self, status: button::Status, selected: bool) -> button::Style {
+        let hovered = status == button::Status::Hovered;
+        let pressed = status == button::Status::Pressed;
+        let disabled = status == button::Status::Disabled;
+        button::Style {
+            text_color: if disabled && !selected {
+                self.subtle
+            } else if selected {
+                self.gold
+            } else {
+                self.ivory
+            },
+            background: Some(
+                if pressed && selected {
+                    self.gold.scale_alpha(0.22)
+                } else if pressed {
+                    self.press_bg
+                } else if hovered && selected {
+                    self.gold.scale_alpha(0.20)
+                } else if selected {
+                    self.gold.scale_alpha(0.15)
+                } else if hovered {
+                    self.hover_bg
+                } else if disabled {
+                    self.inset
+                } else {
+                    self.raised
+                }
+                .into(),
+            ),
+            border: edge(
+                if selected && (hovered || pressed) {
+                    self.gold.scale_alpha(0.85)
+                } else if selected {
+                    self.gold.scale_alpha(0.65)
+                } else if hovered || pressed {
+                    self.hover_line
+                } else {
+                    self.line
+                },
+                6.,
+            ),
+            shadow: if hovered && !disabled && !pressed {
+                Shadow {
+                    color: Color::from_rgba(0., 0., 0., 0.18),
+                    offset: Vector::new(0., 1.),
+                    blur_radius: 4.,
+                }
+            } else {
+                Shadow::default()
+            },
+            ..Default::default()
+        }
+    }
+
     /// Compact selectable chip, for quick picks such as providers or graphics cards.
     pub fn chip<'a>(
         self,
@@ -700,44 +974,55 @@ impl UiStyle {
         button(self.label(text_label, 13))
             .padding([8, 12])
             .on_press_maybe(msg)
-            .style(move |_, status| {
-                let hovered = status == button::Status::Hovered;
-                let pressed = status == button::Status::Pressed;
-                let disabled = status == button::Status::Disabled;
-                button::Style {
-                    text_color: if disabled && !selected {
-                        self.subtle
-                    } else if selected {
-                        self.gold
-                    } else {
-                        self.ivory
-                    },
-                    background: Some(
-                        if pressed {
-                            self.press_bg
-                        } else if selected {
-                            self.gold.scale_alpha(0.15)
-                        } else if hovered {
-                            self.hover_bg
-                        } else if disabled {
-                            self.inset
-                        } else {
-                            self.raised
-                        }
-                        .into(),
-                    ),
-                    border: edge(
-                        if selected {
-                            self.gold.scale_alpha(0.65)
-                        } else if hovered || pressed {
-                            self.hover_line
-                        } else {
-                            self.line
-                        },
-                        6.,
-                    ),
-                    ..Default::default()
-                }
+            .style(move |_, status| self.chip_style(status, selected))
+    }
+
+    fn toggle_pill<'a>(self, on: bool, enabled: bool) -> Container<'a, Message> {
+        let knob_color = if !enabled {
+            self.subtle.scale_alpha(0.55)
+        } else if on {
+            self.rail
+        } else {
+            self.muted
+        };
+        let knob = container(space())
+            .width(14)
+            .height(14)
+            .style(move |_| container::Style {
+                background: Some(knob_color.into()),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.,
+                    radius: 7.into(),
+                },
+                ..Default::default()
+            });
+        let track_content = if on {
+            row![space().width(Fill), knob]
+        } else {
+            row![knob, space().width(Fill)]
+        }
+        .align_y(Center);
+        let (track_bg, track_border) = if !enabled {
+            (self.inset, self.line)
+        } else if on {
+            (self.green, self.green)
+        } else {
+            (self.raised, self.hover_line)
+        };
+        container(track_content)
+            .width(38)
+            .height(20)
+            .padding(3)
+            .align_y(Center)
+            .style(move |_| container::Style {
+                background: Some(track_bg.into()),
+                border: Border {
+                    color: track_border,
+                    width: 1.,
+                    radius: 10.into(),
+                },
+                ..Default::default()
             })
     }
 
@@ -749,31 +1034,8 @@ impl UiStyle {
         on: bool,
         msg: Option<Message>,
     ) -> Button<'a, Message> {
-        let state = container(self.label(if on { "On" } else { "Off" }, 12).color(if on {
-            self.green
-        } else {
-            self.subtle
-        }))
-        .padding([4, 10])
-        .style(move |_| container::Style {
-            background: Some(
-                if on {
-                    self.green.scale_alpha(0.14)
-                } else {
-                    self.inset
-                }
-                .into(),
-            ),
-            border: edge(
-                if on {
-                    self.green.scale_alpha(0.40)
-                } else {
-                    self.line
-                },
-                6.,
-            ),
-            ..Default::default()
-        });
+        let enabled = msg.is_some();
+        let pill = self.toggle_pill(on, enabled);
         button(
             row![
                 column![
@@ -782,7 +1044,7 @@ impl UiStyle {
                 ]
                 .spacing(4)
                 .width(Fill),
-                state
+                pill
             ]
             .spacing(12)
             .align_y(Center),
@@ -791,6 +1053,63 @@ impl UiStyle {
         .width(Fill)
         .on_press_maybe(msg)
         .style(self.tile(false, self.inset, 8.))
+    }
+
+    /// Full-width labelled on/off row with an inline help trigger next to the title.
+    pub fn switch_with_help<'a>(
+        self,
+        text_label: &'a str,
+        detail: impl Into<std::borrow::Cow<'a, str>>,
+        on: bool,
+        msg: Option<Message>,
+        help: Element<'a, Message>,
+    ) -> Container<'a, Message> {
+        let enabled = msg.is_some();
+        let title_btn = button(self.label(text_label, 14))
+            .padding(0)
+            .on_press_maybe(msg.clone())
+            .style(move |_, status| button::Style {
+                background: None,
+                text_color: if status == button::Status::Disabled {
+                    self.muted
+                } else {
+                    self.ivory
+                },
+                ..Default::default()
+            });
+        let pill_btn = button(self.toggle_pill(on, enabled))
+            .padding(4)
+            .on_press_maybe(msg)
+            .style(move |_, status| {
+                use button::Status::*;
+                let bg = match status {
+                    Hovered => Some(self.hover_bg.into()),
+                    Pressed => Some(self.press_bg.into()),
+                    Active | Disabled => None,
+                };
+                button::Style {
+                    background: bg,
+                    border: edge(Color::TRANSPARENT, 12.),
+                    ..Default::default()
+                }
+            });
+        self.panel(
+            row![
+                column![
+                    row![title_btn, help].spacing(6).align_y(Center),
+                    self.body(detail, 13).color(self.muted)
+                ]
+                .spacing(4)
+                .width(Fill),
+                pill_btn
+            ]
+            .spacing(12)
+            .align_y(Center),
+            self.inset,
+            self.line,
+        )
+        .padding([10, 12])
+        .width(Fill)
     }
 
     /// Destructive action. Always pair it with an explicit confirmation step.
@@ -804,16 +1123,31 @@ impl UiStyle {
 
     fn danger_style(self, status: button::Status) -> button::Style {
         use button::Status::*;
-        let bg = match status {
+        let (bg, shadow) = match status {
             Disabled => return self.action_style(Disabled, false),
-            Hovered => mix(self.red, self.ivory, 0.12),
-            Pressed => mix(self.red, self.rail, 0.30),
-            Active => self.red,
+            Hovered => (
+                mix(self.red, self.ivory, 0.12),
+                Shadow {
+                    color: Color::from_rgba(0., 0., 0., 0.32),
+                    offset: Vector::new(0., 2.),
+                    blur_radius: 8.,
+                },
+            ),
+            Pressed => (mix(self.red, self.rail, 0.30), Shadow::default()),
+            Active => (
+                self.red,
+                Shadow {
+                    color: Color::from_rgba(0., 0., 0., 0.22),
+                    offset: Vector::new(0., 1.),
+                    blur_radius: 4.,
+                },
+            ),
         };
         button::Style {
             background: Some(bg.into()),
             text_color: self.rail,
             border: edge(bg, 6.),
+            shadow,
             ..Default::default()
         }
     }
@@ -826,8 +1160,8 @@ impl UiStyle {
     ) -> TextInput<'a, Message> {
         let input = text_input(placeholder, value)
             .on_input_maybe(on_input)
-            .padding([8, 12])
-            .size(14);
+            .padding([10, 12])
+            .size(self.text_size(14));
         let input = if self.full_pixel_font {
             input.font(DOTGOTHIC16_FONT)
         } else {
@@ -920,32 +1254,74 @@ impl UiStyle {
 
     pub(crate) fn action_style(self, status: button::Status, primary: bool) -> button::Style {
         use button::Status::*;
-        let (bg, fg, line) = match (status, primary) {
-            (Disabled, _) => (self.inset, self.subtle, self.line),
-            (Pressed, true) => (self.gold_press, self.rail, self.gold_press),
-            (Hovered, true) => (self.gold_hover, self.rail, self.gold_hover),
-            (Active, true) => (self.gold, self.rail, self.gold),
-            (Pressed, false) => (self.press_bg, self.ivory, self.hover_line),
-            (Hovered, false) => (self.hover_bg, self.ivory, self.hover_line),
-            (Active, false) => (self.raised, self.ivory, self.line),
+        let (bg, fg, line, shadow) = match (status, primary) {
+            (Disabled, _) => (self.inset, self.subtle, self.line, Shadow::default()),
+            (Pressed, true) => (
+                self.gold_press,
+                self.rail,
+                self.gold_press,
+                Shadow::default(),
+            ),
+            (Hovered, true) => (
+                self.gold_hover,
+                self.rail,
+                self.gold_hover,
+                Shadow {
+                    color: Color::from_rgba(0., 0., 0., 0.32),
+                    offset: Vector::new(0., 3.),
+                    blur_radius: 10.,
+                },
+            ),
+            (Active, true) => (
+                self.gold,
+                self.rail,
+                self.gold,
+                Shadow {
+                    color: Color::from_rgba(0., 0., 0., 0.24),
+                    offset: Vector::new(0., 2.),
+                    blur_radius: 6.,
+                },
+            ),
+            (Pressed, false) => (
+                self.press_bg,
+                self.ivory,
+                self.hover_line,
+                Shadow::default(),
+            ),
+            (Hovered, false) => (
+                self.hover_bg,
+                self.ivory,
+                self.hover_line,
+                Shadow {
+                    color: Color::from_rgba(0., 0., 0., 0.20),
+                    offset: Vector::new(0., 1.),
+                    blur_radius: 4.,
+                },
+            ),
+            (Active, false) => (self.raised, self.ivory, self.line, Shadow::default()),
         };
         button::Style {
             background: Some(bg.into()),
             text_color: fg,
             border: edge(line, 6.),
+            shadow,
             ..Default::default()
         }
     }
 
     pub fn scroll_style(self, status: scrollable::Status) -> scrollable::Style {
-        let thumb = match status {
-            scrollable::Status::Dragged { .. } => self.scroll_drag,
-            scrollable::Status::Hovered { .. } => self.scroll_hover,
-            scrollable::Status::Active { .. } => self.scroll_thumb,
+        let (thumb, rail_bg) = match status {
+            scrollable::Status::Dragged { .. } => {
+                (self.scroll_drag, Some(self.inset.scale_alpha(0.55).into()))
+            }
+            scrollable::Status::Hovered { .. } => {
+                (self.scroll_hover, Some(self.inset.scale_alpha(0.35).into()))
+            }
+            scrollable::Status::Active { .. } => (self.scroll_thumb, None),
         };
         let rail = scrollable::Rail {
-            background: Some(self.inset.into()),
-            border: edge(self.line, 4.),
+            background: rail_bg,
+            border: edge(Color::TRANSPARENT, 4.),
             scroller: scrollable::Scroller {
                 background: thumb.into(),
                 border: edge(Color::TRANSPARENT, 4.),
@@ -963,6 +1339,15 @@ impl UiStyle {
                 icon: self.ivory,
             },
         }
+    }
+
+    pub fn scrollbar() -> scrollable::Direction {
+        scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .margin(2),
+        )
     }
 }
 
@@ -1013,6 +1398,15 @@ mod tests {
             }
             for thumb in [t.scroll_thumb, t.scroll_hover, t.scroll_drag] {
                 check(thumb, t.inset, 3.2);
+            }
+            for accent in [t.gold, t.green, t.amber, t.red, t.subtle] {
+                let a = 0.10;
+                let pill_bg = Color::from_rgb(
+                    t.inset.r * (1. - a) + accent.r * a,
+                    t.inset.g * (1. - a) + accent.g * a,
+                    t.inset.b * (1. - a) + accent.b * a,
+                );
+                check(accent, pill_bg, 4.5);
             }
         }
     }
