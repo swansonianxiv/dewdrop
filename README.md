@@ -1,59 +1,78 @@
-<img src="assets/icon.svg" width="64" height="64" alt="Dewdrop icon">
+<p align="center">
+  <img src="assets/icon.svg" width="72" height="72" alt="Dewdrop icon">
+</p>
 
-# Dewdrop
+<h1 align="center">Dewdrop</h1>
 
-[![CI](https://github.com/swansonianxiv/dewdrop/actions/workflows/ci.yml/badge.svg)](https://github.com/swansonianxiv/dewdrop/actions/workflows/ci.yml)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
+<p align="center">
+  A native Linux launcher for <strong>Dragon Quest X Online</strong>, with optional English translation support.
+</p>
 
-*(Formerly DQXPenguin)* — Open-source native Linux compatibility launcher for *Dragon Quest X Online* (with optional `dqxclarity` English translation), built in Rust (`edition = "2024"`, `#![forbid(unsafe_code)]`, `iced 0.14`) under **GPL-3.0-or-later**.
+<p align="center">
+  <a href="https://github.com/swansonianxiv/dewdrop/actions/workflows/ci.yml"><img src="https://github.com/swansonianxiv/dewdrop/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a>
+</p>
 
-## Status
+---
 
-- **M0a — Base DQX PoC (`[EXPERIMENTALLY VERIFIED]`):** Free Trial V1–V4.4 installed, patched (`8.1.347803.1 / 1.6.97629.0`), played opening cutscene with audio, and ran in a playable 3D zone on CachyOS `x86_64` + AMD RX 9070 XT (`umu-run 1.4.3` + `cachyos-11.0-20261204-slr`). See [M0a-base-dqx.md](docs/poc-results/M0a-base-dqx.md).
-- **M0b — Live DQXClarity Translation (`[EXPERIMENTALLY VERIFIED]`):** English menus, NPC nameplates, and live dialogue verified end-to-end on CachyOS `x86_64` + AMD RX 9070 XT (`T-003`).
-- **M1 — Headless Core & CLI (`[EXPERIMENTALLY VERIFIED]`):** Runtime catalog/installer with SHA-256/512 checks & rollback, UMU + System Wine backends, prefix deps/snapshots, official DQX detector & installer coordinator, isolated `ClarityManager` + read-only `.clpk` inspector, `GameSessionSupervisor`, and full CLI.
-- **M2 — Native GUI & Packaging (`[EXPERIMENTALLY VERIFIED]`):** Privacy-safe allowlist diagnostics (`T-010`), `iced 0.14` shell/themes/UI scaling & 5-step First-Run Wizard with inline English "What to Click" guide (`T-011`), Home/Settings/Diagnostics/Uninstall views (`T-012`), and pinned tarball/AppImage release workflow (`T-013`). Workspace suite currently passes **173 passed, 0 failed, 3 ignored**.
-- **`[UNTESTED]`:** `<250 ms` startup timing, FUSE AppImage mount & GUI launch, Ubuntu/Fedora distro matrices, and real Steam Deck hardware.
+Dewdrop makes it easy to install, update, and play *Dragon Quest X Online* on Linux without manually configuring Wine, Proton, Winetricks, or launch commands.
 
-## Quickstart
+## Features
 
-Launch the desktop app:
+- **Guided setup wizard:** Walks you step by step through choosing a game folder, setting up the Free Trial or an existing install, and navigating the Japanese installer windows with an inline English **"What to Click"** guide.
+- **Optional English translation:** Helps set up [`dqxclarity`](https://github.com/dqx-translation-project/dqxclarity) in its own isolated folder, supports all of `dqxclarity`'s translation providers, and helps recover English menus after game updates.
+- **Automatic Linux compatibility:** Runs the game through `umu-launcher` / Proton or System Wine with Japanese locale handling and GPU selection for dual-GPU laptops and desktops.
+- **Customizable desktop interface:** Includes live *Dragon Quest X* Hiroba event banners, 6 RPG-inspired themes, an optional retro pixel font (`DotGothic16`), and adjustable UI scaling.
+- **Built-in troubleshooting & safe uninstall:** Generates privacy-redacted diagnostic reports you can preview before sharing, and protects local save folders from accidental deletion.
+
+## Current Status
+
+Dewdrop is currently in **early alpha**:
+
+- Base gameplay (Free Trial installation, patching, cutscenes, audio, and 3D gameplay) and live English translation via `dqxclarity` have been verified on Arch-based Linux (`x86_64`, CachyOS + AMD GPU).
+- Testing on Ubuntu, Fedora, and Steam Deck hardware is still in progress.
+
+## Getting Started
+
+### Download (AppImage / Tarball)
+
+Prebuilt Linux releases (AppImage and `.tar.gz`) will be posted on the [GitHub Releases](https://github.com/swansonianxiv/dewdrop/releases) page once tagged. See [Install Notes](packaging/README.md) for AppImage and tarball instructions.
+
+### Build from Source
+
+You'll need Rust (`1.89+`) and Cargo installed:
 
 ```sh
-cargo run -p dewdrop-gui
+git clone https://github.com/swansonianxiv/dewdrop.git
+cd dewdrop
+cargo run --release -p dewdrop-gui
 ```
 
-Use software rendering if GPU rendering is unavailable:
+If the window doesn't render properly on your GPU, you can launch with software rendering:
 
 ```sh
-ICED_BACKEND=tiny-skia cargo run -p dewdrop-gui
+ICED_BACKEND=tiny-skia cargo run --release -p dewdrop-gui
 ```
 
-Read-only CLI checks (safe to run against an existing prefix):
+## Good to Know Before Playing
 
-```sh
-cargo run -p dewdrop-cli -- check --prefix "/path/to/your/prefix"
-cargo run -p dewdrop-cli -- diagnostics preview --prefix "/path/to/your/prefix"
-```
+- **Official game & account required:** Dewdrop launches the official Square Enix installer and launcher. It does not bundle game files, bypass authentication or regional restrictions, or redistribute `dqxclarity` or translation packs—those are downloaded from their official sources when you choose to install them.
+- **Your credentials stay private:** Dewdrop never reads, modifies, copies, or exports your Square Enix login, saved cookies, or translation API keys.
+- **Back up Easy Play (`かんたんプレイ`) characters:** Unregistered Easy Play characters are stored locally inside your game folder and are permanently lost if that folder is deleted. Link your character to a Square Enix account if you want to keep it long-term.
 
-Prebuilt Linux tarballs and AppImages are produced by the [Release workflow](.github/workflows/release.yml) when tagged releases are published under [GitHub Releases](https://github.com/swansonianxiv/dewdrop/releases).
+## Need Help?
 
-## Safety & Clean-Room Rules
+Open an issue on [GitHub Issues](https://github.com/swansonianxiv/dewdrop/issues). You can use the **Diagnostics** tab inside Dewdrop to generate and review a redacted system summary to attach to your report. Please never share passwords, API keys, or `user_settings.ini`.
 
-- **No proprietary bundling:** Dewdrop never bundles or mirrors Square Enix game files/installers, `dqxclarity` code/ZIPs, DragonHook `version.dll`, `.clpk` language packs, or Microsoft `wmp11` CABs.
-- **Zero plaintext credential access:** Dewdrop never reads, modifies, copies, displays, syncs, or exports any existing `dqxclarity` `user_settings.ini` secrets or `%APPDATA%/dqxclarity/cache/` cookies. When `user_settings.ini` does not yet exist, Dewdrop may atomically create (`O_CREAT | O_EXCL | O_NOFOLLOW`, `0600`) non-secret defaults only.
-- **Isolated `dqxclarity` directory:** Kept inside `drive_c/dewdrop-tools/dqxclarity/` (with automatic symlink-safe fallback to legacy `drive_c/dqxpenguin-tools/dqxclarity/`) so its updater cannot wipe launcher or game files.
-- **Easy Play data-loss guard:** Unregistered Easy Play (`かんたんプレイ`) characters live inside the prefix `Documents` folder and are permanently lost if deleted.
+## For Developers
 
-## Documentation
+Technical documentation, architecture notes, compatibility research, and the roadmap live in [`docs/`](docs/):
 
-- [Packaging & Install Notes](packaging/README.md)
-- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [Roadmap](docs/ROADMAP.md) · [Tasks](docs/TASKS.md) · [Risks](docs/RISKS.md) · [Upstream & Licensing](docs/UPSTREAM.md)
-
-## Reporting Issues
-
-Please open an issue on [GitHub Issues](https://github.com/swansonianxiv/dewdrop/issues) and include the output of `dewdrop-cli diagnostics preview` (or the GUI Diagnostics view). Never attach `user_settings.ini`, API keys, passwords, or `%APPDATA%/dqxclarity/cache/` files.
+- [Architecture](docs/ARCHITECTURE.md) · [Compatibility](docs/COMPATIBILITY.md) · [Roadmap](docs/ROADMAP.md) · [Testing](docs/TESTING.md) · [Upstream & Licensing](docs/UPSTREAM.md)
 
 ## License
 
-`GPL-3.0-or-later` — see [LICENSE](LICENSE). Bundled `DotGothic16` font is licensed under SIL OFL-1.1 — see [DotGothic16-OFL.txt](crates/dewdrop-gui/assets/fonts/DotGothic16-OFL.txt).
+Dewdrop is open-source software licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE).  
+The included `DotGothic16` font is licensed under the **SIL Open Font License 1.1** — see [DotGothic16-OFL.txt](crates/dewdrop-gui/assets/fonts/DotGothic16-OFL.txt).
+
+*Dewdrop is an independent community project and is not affiliated with or endorsed by Square Enix.*
