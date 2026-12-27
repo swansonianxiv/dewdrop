@@ -22,7 +22,7 @@ Dewdrop makes it easy to install, update, and play *Dragon Quest X Online* on Li
 - **Guided setup wizard:** Walks you step by step through choosing a game folder, setting up the Free Trial or an existing install, and navigating the Japanese installer windows with an inline English **"What to Click"** guide.
 - **Optional English translation:** Helps set up [`dqxclarity`](https://github.com/dqx-translation-project/dqxclarity) in its own isolated folder, supports all of `dqxclarity`'s translation providers, and helps recover English menus after game updates.
 - **Automatic Linux compatibility:** Runs the game through `umu-launcher` / Proton or System Wine with Japanese locale handling and GPU selection for dual-GPU laptops and desktops.
-- **Customizable desktop interface:** Includes live *Dragon Quest X* Hiroba event banners, 6 RPG-inspired themes, an optional retro pixel font (`DotGothic16`), and adjustable UI scaling.
+- **Customizable desktop interface:** Includes live *Dragon Quest X* event banners, 6 RPG-inspired themes, an optional retro pixel font (`DotGothic16`), and adjustable UI scaling.
 - **Built-in troubleshooting & safe uninstall:** Generates privacy-redacted diagnostic reports you can preview before sharing, and protects local save folders from accidental deletion.
 
 ## Current Status
