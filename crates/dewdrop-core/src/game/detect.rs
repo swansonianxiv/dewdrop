@@ -66,6 +66,9 @@ fn windows_path_for(prefix_dir: &Path, target: &Path, fallback: &str) -> String 
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy())
                 .collect();
+            if parts.iter().any(|p| p.chars().any(char::is_control)) {
+                return fallback.into();
+            }
             if !parts.is_empty() {
                 return format!(r"C:\{}", parts.join(r"\"));
             }
@@ -531,6 +534,19 @@ mod tests {
         let link = home.join("alias");
         symlink(game, &link).unwrap();
         assert_eq!(read_game_version(&link), None);
+    }
+
+    #[test]
+    fn windows_paths_fall_back_for_control_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        install(&prefix.join("drive_c/Games/DQX\nTest"));
+        let game = detect_dqx_in_prefix(prefix).unwrap().unwrap();
+        assert_eq!(
+            game.windows_root_dir(prefix),
+            r"C:\Program Files (x86)\SquareEnix\DRAGON QUEST X"
+        );
+        assert_eq!(game.windows_game_dir(prefix), DQX_WIN_GAME_DIR);
     }
 
     #[test]

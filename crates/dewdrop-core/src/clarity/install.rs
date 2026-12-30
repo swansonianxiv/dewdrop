@@ -17,7 +17,7 @@ use zip::ZipArchive;
 use crate::http::{Client, Size};
 use crate::{
     CoreError, Result,
-    archive::{ArchiveFormat, ArchiveLimits, advance_zip_central_header, extract_safely},
+    archive::{ArchiveFormat, ArchiveLimits, extract_safely},
     config::TranslationProviderKind,
     game::{DetectedInstallation, detect_dqx_in_prefix},
     hash::sha256_file,
@@ -70,10 +70,7 @@ pub struct EnglishPackUpdateResult {
     pub observed_file_sha256: Option<String>,
 }
 
-fn release_url(tag: Option<&str>) -> Result<String> {
-    let Some(tag) = tag else {
-        return Ok(CLARITY_LATEST_ZIP_URL.into());
-    };
+fn validate_tag(tag: &str) -> Result<()> {
     if matches!(tag, "" | "." | "..")
         || !tag
             .bytes()
@@ -81,9 +78,35 @@ fn release_url(tag: Option<&str>) -> Result<String> {
     {
         return Err(CoreError::InvalidClarityTag);
     }
+    Ok(())
+}
+
+fn release_url(tag: Option<&str>) -> Result<String> {
+    let Some(tag) = tag else {
+        return Ok(CLARITY_LATEST_ZIP_URL.into());
+    };
+    validate_tag(tag)?;
     Ok(format!(
         "https://github.com/dqx-translation-project/dqxclarity/releases/download/{tag}/dqxclarity.zip"
     ))
+}
+
+fn english_pack_url(tag: Option<&str>) -> Result<String> {
+    let Some(tag) = tag else {
+        return Ok(CLARITY_ENGLISH_PACK_URL.into());
+    };
+    validate_tag(tag)?;
+    Ok(format!(
+        "https://github.com/dqx-translation-project/dqxclarity/releases/download/{tag}/english.clpk"
+    ))
+}
+
+fn validated_sha256(expected: &str) -> Result<&str> {
+    let expected = expected.trim();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CoreError::InvalidDigest(64));
+    }
+    Ok(expected)
 }
 
 #[derive(Clone, Copy)]
@@ -344,39 +367,18 @@ fn publish_mods(stage: tempfile::TempDir, mods_dir: &Path) -> Result<()> {
 
 fn extract_mods(payload: &[u8], root: &Path) -> Result<usize> {
     let mut zip = ZipArchive::new(Cursor::new(payload))?;
+    if zip.len() > clpk::MAX_CLPK_ENTRIES {
+        return Err(CoreError::ArchiveLimitExceeded("CLPK entry count"));
+    }
     let mut offset = zip.central_directory_start();
     let mut seen = HashSet::new();
     let mut remaining = 512 * 1024 * 1024_u64;
     let mut extracted = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        advance_zip_central_header(
-            &mut offset,
-            entry.central_header_start(),
-            || CoreError::InvalidClpk("duplicate ZIP entry"),
-            |at, lengths| {
-                let at = at as usize;
-                lengths.copy_from_slice(
-                    payload
-                        .get(at..at + 6)
-                        .ok_or(CoreError::InvalidClpk("truncated ZIP header"))?,
-                );
-                Ok(())
-            },
-        )?;
-
-        let name = entry.name().replace('\\', "/");
-        if entry.enclosed_name().is_none()
-            || entry.is_symlink()
-            || name.starts_with('/')
-            || name.contains(':')
-            || name.split('/').any(|part| part == "..")
-        {
-            return Err(CoreError::InvalidClpk("unsafe ZIP entry"));
-        }
-        if entry.is_dir() {
+        let Some(name) = clpk::checked_file_name(payload, &mut offset, &entry)? else {
             continue;
-        }
+        };
         let normalized = name
             .split('/')
             .filter(|s| !matches!(*s, "" | "."))
@@ -437,7 +439,19 @@ impl ClarityManager {
         local_zip: Option<&Path>,
         release_tag: Option<&str>,
     ) -> Result<ClarityInstallResult> {
+        self.install_or_update_verified(prefix_dir, local_zip, release_tag, None)
+            .await
+    }
+
+    pub async fn install_or_update_verified(
+        &self,
+        prefix_dir: &Path,
+        local_zip: Option<&Path>,
+        release_tag: Option<&str>,
+        expected_zip_sha256: Option<&str>,
+    ) -> Result<ClarityInstallResult> {
         let url = release_url(release_tag)?;
+        let expected_zip_sha256 = expected_zip_sha256.map(validated_sha256).transpose()?;
         let (_lock, prefix, install_dir) = lock_prefix(prefix_dir)?;
         let mut file = self.download_file()?;
         let part = fd_path(&file);
@@ -467,6 +481,9 @@ impl ClarityManager {
             download(file.try_clone()?, url, policy).await?;
         }
         let observed_zip_sha256 = sha256_file(&part)?;
+        if let Some(expected) = expected_zip_sha256 {
+            crate::hash::verify_sha256(&part, expected)?;
+        }
         let root = release_layout(&part)?;
         let parent = install_dir
             .parent()
@@ -496,14 +513,18 @@ impl ClarityManager {
     fn download_file(&self) -> Result<File> {
         let downloads = self.paths.downloads_dir();
         check_path(&downloads)?;
-        fs::create_dir_all(&downloads)?;
+        crate::paths::create_private_dir_all(&downloads)?;
         let root = Root::new(&downloads)?;
         Ok(tempfile::tempfile_in(fd_path(&root.fd))?)
     }
 
-    async fn download_english_pack(&self, expected: Option<&str>) -> Result<(File, String)> {
+    async fn download_english_pack(
+        &self,
+        url: &str,
+        expected: Option<&str>,
+    ) -> Result<(File, String)> {
         let mut part = self.download_file()?;
-        let (url, policy) = (CLARITY_ENGLISH_PACK_URL, Policy::Production);
+        let policy = Policy::Production;
         #[cfg(test)]
         let (url, policy) = self
             .loopback_pack_url
@@ -529,7 +550,19 @@ impl ClarityManager {
         prefix_dir: &Path,
         expected_file_sha256: Option<&str>,
     ) -> Result<EnglishPackUpdateResult> {
+        self.update_english_pack_for_tag(prefix_dir, None, expected_file_sha256)
+            .await
+    }
+
+    pub async fn update_english_pack_for_tag(
+        &self,
+        prefix_dir: &Path,
+        release_tag: Option<&str>,
+        expected_file_sha256: Option<&str>,
+    ) -> Result<EnglishPackUpdateResult> {
         use EnglishPackUpdateStatus::*;
+        let url = english_pack_url(release_tag)?;
+        let expected_file_sha256 = expected_file_sha256.map(validated_sha256).transpose()?;
         let (_lock, root, packs_dir) = lock_pack_directory(prefix_dir)?;
         let dest = packs_dir.join(ENGLISH_PACK_FILE);
         let exists = root.regular_exists(&dest)?;
@@ -570,7 +603,9 @@ impl ClarityManager {
             }
         }
 
-        let (part, sha) = self.download_english_pack(expected_file_sha256).await?;
+        let (part, sha) = self
+            .download_english_pack(&url, expected_file_sha256)
+            .await?;
         // Recheck after the network wait, before replacing any local files.
         if scan_pack_files(&root, &packs_dir)?.other_packs != other_packs
             || root.regular_exists(&dest)? != exists
@@ -628,12 +663,24 @@ impl ClarityManager {
         let Some(install) = root.directory(&install_dir)? else {
             return Err(CoreError::ClarityMissing(install_dir.join(EXE)));
         };
-        let install_dir_win = detect_dqx_in_prefix(prefix_dir)?
-            .map_or_else(
-                || DEFAULT_WIN_ROOT_DIR.to_owned(),
-                |game| game.windows_root_dir(prefix_dir),
-            )
-            .replace('\\', "/");
+        let install_dir_win = match detect_dqx_in_prefix(prefix_dir)? {
+            Some(game) => {
+                if game
+                    .root_dir
+                    .to_string_lossy()
+                    .chars()
+                    .any(char::is_control)
+                {
+                    return Err(CoreError::InvalidPath(game.root_dir));
+                }
+                game.windows_root_dir(prefix_dir)
+            }
+            None => DEFAULT_WIN_ROOT_DIR.to_owned(),
+        }
+        .replace('\\', "/");
+        if install_dir_win.chars().any(char::is_control) {
+            return Err(CoreError::InvalidPath(install_dir_win.into()));
+        }
         let packs_dir = install_dir.join("language-packs");
         let has_en_pack = root.directory_exists(&packs_dir)?
             && root.regular_exists(&packs_dir.join(ENGLISH_PACK_FILE))?;
@@ -877,6 +924,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn verified_install_checks_the_snapshot_before_publication() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let m = manager(prefix);
+        let local = prefix.join("local.zip");
+        fs::write(&local, fixture("", "verified", None)).unwrap();
+        let sha = sha256_file(&local).unwrap();
+        let target = isolated_clarity_dir(prefix);
+        assert!(matches!(
+            m.install_or_update_verified(prefix, Some(&local), None, Some("abc"))
+                .await,
+            Err(CoreError::InvalidDigest(64))
+        ));
+        assert!(matches!(
+            m.install_or_update_verified(prefix, Some(&local), None, Some(&"0".repeat(64))).await,
+            Err(CoreError::DigestMismatch { actual, .. }) if actual == sha
+        ));
+        assert!(!target.exists());
+        let expected = format!(" {}\n", sha.to_uppercase());
+        let result = m
+            .install_or_update_verified(prefix, Some(&local), None, Some(&expected))
+            .await
+            .unwrap();
+        assert_eq!(result.observed_zip_sha256, sha);
+        assert_eq!(fs::read(target.join(EXE)).unwrap(), b"verified");
+
+        fs::write(&local, b"invalid archive").unwrap();
+        assert!(matches!(
+            m.install_or_update_verified(prefix, Some(&local), None, Some(&sha))
+                .await,
+            Err(CoreError::DigestMismatch { .. })
+        ));
+        assert_eq!(fs::read(target.join(EXE)).unwrap(), b"verified");
+    }
+
+    #[tokio::test]
     async fn lock_links_and_unexpected_entries_prevent_publication() {
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path();
@@ -922,13 +1005,25 @@ mod tests {
     #[tokio::test]
     async fn limits_tags_redirects_and_redacts_transport_errors() {
         assert_eq!(release_url(None).unwrap(), CLARITY_LATEST_ZIP_URL);
+        assert_eq!(english_pack_url(None).unwrap(), CLARITY_ENGLISH_PACK_URL);
+        assert_eq!(
+            english_pack_url(Some("v1.0_rc-1")).unwrap(),
+            "https://github.com/dqx-translation-project/dqxclarity/releases/download/v1.0_rc-1/english.clpk"
+        );
         assert!(
             release_url(Some("v1.0_rc-1"))
                 .unwrap()
                 .ends_with("/download/v1.0_rc-1/dqxclarity.zip")
         );
         for tag in ["", ".", "..", "a/b", "a b", "?x", "%2F"] {
-            assert!(release_url(Some(tag)).is_err());
+            assert!(matches!(
+                release_url(Some(tag)),
+                Err(CoreError::InvalidClarityTag)
+            ));
+            assert!(matches!(
+                english_pack_url(Some(tag)),
+                Err(CoreError::InvalidClarityTag)
+            ));
         }
         assert!(Policy::Production.allows(&Url::parse(CLARITY_LATEST_ZIP_URL).unwrap()));
         for url in [
@@ -987,6 +1082,27 @@ mod tests {
             &payload,
         ]
         .concat()
+    }
+
+    #[test]
+    fn extract_mods_rejects_excess_directories_and_unsafe_entries() {
+        use clpk::fixtures::{directories, first_header, special_file};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert_eq!(extract_mods(&directories(1), root).unwrap(), 0);
+        assert!(matches!(
+            extract_mods(&directories(clpk::MAX_CLPK_ENTRIES + 1), root),
+            Err(CoreError::ArchiveLimitExceeded("CLPK entry count"))
+        ));
+        let mut nonempty = directories(1);
+        first_header(&mut nonempty)[24..28].copy_from_slice(&1u32.to_le_bytes());
+        for payload in [special_file(0o010000), nonempty] {
+            assert!(matches!(
+                extract_mods(&payload, root),
+                Err(CoreError::InvalidClpk("unsafe ZIP entry"))
+            ));
+        }
+        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
     }
 
     #[test]
@@ -1049,6 +1165,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tagged_pack_validates_inputs_before_local_digest_or_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let (m, dest, _) = installed_pack(prefix);
+        let sha = sha256_file(&dest).unwrap();
+        assert!(matches!(
+            m.update_english_pack_for_tag(prefix, Some("../bad"), Some(&sha))
+                .await,
+            Err(CoreError::InvalidClarityTag)
+        ));
+        for malformed in ["abc", &"g".repeat(64)] {
+            assert!(matches!(
+                m.update_english_pack_for_tag(prefix, Some("v1"), Some(malformed))
+                    .await,
+                Err(CoreError::InvalidDigest(64))
+            ));
+        }
+        let expected = format!(" {}\n", sha.to_uppercase());
+        let result = m
+            .update_english_pack_for_tag(prefix, Some("v1"), Some(&expected))
+            .await
+            .unwrap();
+        assert_eq!(result.status, EnglishPackUpdateStatus::AlreadyUpToDate);
+        assert!(!m.paths.downloads_dir().exists());
+    }
+
+    #[tokio::test]
     async fn pack_update_rebuilds_only_mod_files_and_leaves_secrets_untouched() {
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path();
@@ -1074,7 +1217,11 @@ mod tests {
         let sha = hex::encode(Sha256::digest(&pack));
         m.loopback_pack_url = Some(serve("200 OK", pack.clone()));
         let result = m
-            .update_english_pack(prefix, Some(&sha.to_uppercase()))
+            .update_english_pack_for_tag(
+                prefix,
+                Some("v1"),
+                Some(&format!(" {}\n", sha.to_uppercase())),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -1273,6 +1420,25 @@ mod tests {
         fs::hard_link(&dest, prefix.join("duplicate")).unwrap();
         assert!(m.update_english_pack(prefix, None).await.is_err());
         assert!(m.sync_english_pack_mods(prefix).is_err());
+    }
+
+    #[test]
+    fn bootstrap_rejects_control_characters_before_creating_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path();
+        let dir = isolated_clarity_dir(prefix);
+        fs::create_dir_all(&dir).unwrap();
+        let game = prefix.join("drive_c/Games/DQX\n[launcher]\ndirectlogin = True");
+        for exe in ["Boot/DQXBoot.exe", "Game/DQXGame.exe"] {
+            let path = game.join(exe);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        assert!(matches!(
+            manager(prefix).bootstrap_fresh_settings(prefix, TranslationProviderKind::Ollama),
+            Err(CoreError::InvalidPath(path)) if path == game
+        ));
+        assert!(!dir.join("user_settings.ini").try_exists().unwrap());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use crate::{CoreError, Result};
 use std::{
-    fs::{self, File, TryLockError},
+    fs::{File, TryLockError},
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
@@ -16,7 +16,7 @@ pub struct PrefixLock {
 
 impl PrefixLock {
     pub fn acquire(prefix_dir: &Path) -> Result<Self> {
-        fs::create_dir_all(prefix_dir)?;
+        crate::paths::create_private_dir_all(prefix_dir)?;
         let path = prefix_dir.join(PREFIX_LOCK_FILE);
         let file = File::options()
             .read(true)
@@ -43,6 +43,7 @@ impl Drop for PrefixLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn exclusive_across_processes() {
@@ -69,6 +70,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path().join("prefix");
         let lock = PrefixLock::acquire(&prefix).unwrap();
+        assert_eq!(
+            prefix.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         assert!(
             matches!(PrefixLock::acquire(&prefix), Err(CoreError::PrefixLocked{path}) if path == prefix.join(PREFIX_LOCK_FILE))
         );

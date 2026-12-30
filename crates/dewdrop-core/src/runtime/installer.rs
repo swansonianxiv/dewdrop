@@ -87,7 +87,7 @@ impl RuntimeInstaller {
 
     // Lock the whole read/modify/write, separately from save_state's directory lock.
     fn lock(&self) -> Result<File> {
-        fs::create_dir_all(self.paths.runtimes_dir())?;
+        crate::paths::create_private_dir_all(&self.paths.runtimes_dir())?;
         let lock = File::open(self.paths.runtimes_dir())?;
         lock.lock()?;
         Ok(lock)
@@ -120,7 +120,7 @@ impl RuntimeInstaller {
         )?;
         let request = client.get(url.as_str())?;
         let downloads = self.paths.downloads_dir();
-        tokio::fs::create_dir_all(&downloads).await?;
+        crate::paths::create_private_dir_all(&downloads)?;
         let (file, part) = tempfile::Builder::new()
             .suffix(".part")
             .tempfile_in(downloads)?
@@ -137,7 +137,7 @@ impl RuntimeInstaller {
             verify_sha512(&part, hash)?;
         }
         let provider = self.paths.runtimes_dir().join(release.provider.directory());
-        fs::create_dir_all(&provider)?;
+        crate::paths::create_private_dir_all(&provider)?;
         if provider.is_symlink() {
             return Err(CoreError::InvalidPath(provider));
         }
@@ -400,6 +400,13 @@ mod tests {
         let (_tmp, i) = fixture();
         assert!(matches!(i.rollback(), Err(CoreError::NoPreviousProton)));
         let a = install(&i, ProtonCachyOsSlr).await;
+        for dir in [
+            i.paths.runtimes_dir(),
+            i.paths.downloads_dir(),
+            i.paths.runtimes_dir().join(a.provider.directory()),
+        ] {
+            assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        }
         assert!(a.root.join("files/bin/wine").is_symlink());
         assert_eq!(a.version.as_deref(), Some("123 test"));
         assert_eq!(a.required_steamrt_appid, Some(4183110));

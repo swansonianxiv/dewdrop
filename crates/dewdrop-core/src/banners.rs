@@ -2,7 +2,7 @@
 //! Never bundles copyrighted images; fetches live at runtime only when enabled.
 use std::{
     collections::HashSet,
-    path::PathBuf,
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -11,7 +11,7 @@ use reqwest::Url;
 use crate::http::{Client, Size};
 use crate::{
     CoreError, Result,
-    host_env::{apply_scrubbed_env, find_in_path},
+    host_env::{apply_scrubbed_env, resolve_program},
 };
 
 pub const HIROBA_TOP_URL: &str = "https://hiroba.dqx.jp/sc/";
@@ -19,6 +19,9 @@ const HIROBA_ORIGIN: &str = "https://hiroba.dqx.jp";
 const MAX_HTML_BYTES: usize = 512 * 1024;
 const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BANNERS: usize = 12;
+const MAX_IMAGE_DIMENSION: u32 = 4096;
+const MAX_IMAGE_PIXELS: u64 = 16_777_216;
+const MAX_BANNER_TITLE_CHARS: usize = 160;
 const ALLOWED_LINK_HOSTS: &[&str] = &[
     "hiroba.dqx.jp",
     "support.jp.square-enix.com",
@@ -181,6 +184,34 @@ pub fn parse_hiroba_banners(html: &str) -> Vec<BannerItem> {
     parse_hiroba_banners_with(html, Policy::Production)
 }
 
+fn sanitize_title(raw: &str) -> String {
+    let mut title = String::new();
+    let mut count = 0;
+    for c in raw.chars() {
+        if c.is_control()
+            || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        {
+            continue;
+        }
+        if c.is_whitespace() {
+            if title.is_empty() || title.ends_with(' ') {
+                continue;
+            }
+            title.push(' ');
+        } else {
+            title.push(c);
+        }
+        count += 1;
+        if count == MAX_BANNER_TITLE_CHARS {
+            break;
+        }
+    }
+    if title.ends_with(' ') {
+        title.pop();
+    }
+    title
+}
+
 fn parse_hiroba_banners_with(html: &str, policy: Policy) -> Vec<BannerItem> {
     let section = banner_section(html);
     let lower = section.to_ascii_lowercase();
@@ -222,7 +253,9 @@ fn parse_hiroba_banners_with(html: &str, policy: Policy) -> Vec<BannerItem> {
         if !seen_images.insert(image_url.clone()) {
             continue;
         }
-        let title = extract_attr(img_tag, "alt").unwrap_or_default();
+        let title = extract_attr(img_tag, "alt")
+            .map(|raw| sanitize_title(&raw))
+            .unwrap_or_default();
         items.push(BannerItem {
             title,
             link_url,
@@ -232,10 +265,71 @@ fn parse_hiroba_banners_with(html: &str, policy: Policy) -> Vec<BannerItem> {
     items
 }
 
+fn jpeg_dimensions(mut bytes: &[u8]) -> Option<(u32, u32)> {
+    loop {
+        bytes = bytes.strip_prefix(&[0xff])?;
+        while let Some(rest) = bytes.strip_prefix(&[0xff]) {
+            bytes = rest;
+        }
+        let (&marker, rest) = bytes.split_first()?;
+        bytes = rest;
+        match marker {
+            0x01 | 0xd0..=0xd8 => continue,
+            0x00 | 0xd9 | 0xda => return None,
+            _ => {}
+        }
+        // The length includes its own two bytes. Split before reading any payload.
+        let len = usize::from(u16::from_be_bytes(bytes.get(..2)?.try_into().ok()?));
+        if len < 2 {
+            return None;
+        }
+        let (segment, rest) = bytes.split_at_checked(len)?;
+        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
+            let height = u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?);
+            let width = u16::from_be_bytes(segment.get(5..7)?.try_into().ok()?);
+            return Some((width.into(), height.into()));
+        }
+        bytes = rest;
+    }
+}
+
+fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") {
+        let width = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
+        let height = u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
+        return Some((width, height));
+    }
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return jpeg_dimensions(&bytes[2..]);
+    }
+    if bytes.len() < 25 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8 " if bytes.len() >= 30 && bytes[23..26] == [0x9d, 0x01, 0x2a] => {
+            let width = u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3fff;
+            let height = u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3fff;
+            Some((width.into(), height.into()))
+        }
+        b"VP8L" if bytes[20] == 0x2f => {
+            let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        }
+        b"VP8X" if bytes.len() >= 30 => {
+            let width = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]) + 1;
+            let height = u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]) + 1;
+            Some((width, height))
+        }
+        _ => None,
+    }
+}
+
 fn looks_like_supported_image(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
-        || bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-        || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+    image_dimensions(bytes).is_some_and(|(width, height)| {
+        (1..=MAX_IMAGE_DIMENSION).contains(&width)
+            && (1..=MAX_IMAGE_DIMENSION).contains(&height)
+            && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS
+    })
 }
 
 fn build_client(policy: Policy, allowed_hosts: &'static [&'static str]) -> Result<Client> {
@@ -300,7 +394,7 @@ async fn fetch_hiroba_banners_with(page_url: &str, policy: Policy) -> Result<Vec
 
 pub fn open_banner_url(url: &str) -> Result<()> {
     let validated = validate_banner_link_url(url)?;
-    let program = find_in_path("xdg-open", &[]).unwrap_or_else(|| PathBuf::from("xdg-open"));
+    let program = resolve_program(Path::new("xdg-open"))?;
     let mut cmd = Command::new(&program);
     apply_scrubbed_env(&mut cmd);
     cmd.arg(&validated)
@@ -352,6 +446,107 @@ mod tests {
     }
 
     #[test]
+    fn titles_strip_controls_and_directional_overrides_and_limit_unicode_length() {
+        let raw = " \u{061c}A\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\0B  \u{3000}  C\u{2066}\u{2067}\u{2068}\u{2069}\n ";
+        assert_eq!(sanitize_title(raw), "AB C");
+        let long = "祭".repeat(MAX_BANNER_TITLE_CHARS + 10);
+        let html = format!(
+            r#"<a href="/sc/"><img src="https://hiroba.dqx.jp/rotationbanner/event.png" alt="{raw}{long}"></a>"#
+        );
+        assert_eq!(
+            parse_hiroba_banners(&html)[0].title,
+            format!("AB C {}", "祭".repeat(MAX_BANNER_TITLE_CHARS - 5))
+        );
+    }
+
+    fn jpeg_header(width: u16, height: u16) -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xc0, 0, 11, 8];
+        bytes.extend(height.to_be_bytes());
+        bytes.extend(width.to_be_bytes());
+        bytes.extend([1, 1, 0x11, 0, 0xff, 0xd9]);
+        bytes
+    }
+
+    fn image_headers(width: u16, height: u16) -> Vec<Vec<u8>> {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend(u32::from(width).to_be_bytes());
+        png.extend(u32::from(height).to_be_bytes());
+        let mut vp8 = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\0\0\0\x9d\x01\x2a".to_vec();
+        vp8.extend((width | 0xc000).to_le_bytes());
+        vp8.extend((height | 0xc000).to_le_bytes());
+        let mut headers = vec![png, jpeg_header(width, height), vp8];
+        // Lossless and extended WebP store dimensions minus one.
+        if width > 0 && height > 0 {
+            let mut vp8l = b"RIFF\x12\0\0\0WEBPVP8L\x05\0\0\0\x2f".to_vec();
+            let bits = u32::from(width - 1) | (u32::from(height - 1) << 14);
+            vp8l.extend(bits.to_le_bytes());
+            let mut vp8x = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
+            for dimension in [width, height] {
+                vp8x.extend((dimension - 1).to_le_bytes());
+                vp8x.push(0);
+            }
+            headers.extend([vp8l, vp8x]);
+        }
+        headers
+    }
+
+    #[test]
+    fn image_dimensions_are_bounded_for_png_jpeg_and_all_webp_headers() {
+        for (width, height, allowed) in [
+            (32, 16, true),
+            (4096, 4096, true),
+            (0, 1, false),
+            (1, 0, false),
+            (4097, 10, false),
+            (10, 4097, false),
+            (5000, 5000, false),
+        ] {
+            for bytes in image_headers(width, height) {
+                assert_eq!(
+                    image_dimensions(&bytes),
+                    Some((width.into(), height.into()))
+                );
+                assert_eq!(looks_like_supported_image(&bytes), allowed);
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_or_malformed_headers_are_rejected() {
+        for (mut bytes, bad_offset) in image_headers(32, 16).into_iter().zip([12, 5, 23, 20, 12]) {
+            let required = if bytes.starts_with(&[0xff, 0xd8]) {
+                15
+            } else {
+                bytes.len()
+            };
+            for cut in 0..required {
+                assert_eq!(image_dimensions(&bytes[..cut]), None);
+            }
+            bytes[bad_offset] = 0;
+            assert_eq!(image_dimensions(&bytes), None);
+        }
+    }
+
+    #[test]
+    fn jpeg_scan_skips_padding_and_segments_but_stops_before_image_data() {
+        let mut jpeg = vec![
+            0xff, 0xd8, 0xff, 0xff, 1, 0xff, 0xd0, 0xff, 0xe0, 0, 4, 0xff, 0xc0,
+        ];
+        jpeg.extend([0xff, 0xc2]);
+        jpeg.extend(&jpeg_header(32, 16)[4..]);
+        assert_eq!(image_dimensions(&jpeg), Some((32, 16)));
+        for marker in [0xda, 0xd9] {
+            jpeg[3] = marker;
+            assert_eq!(image_dimensions(&jpeg), None);
+        }
+        for len in [1, 6, 255] {
+            let mut jpeg = jpeg_header(32, 16);
+            jpeg[5] = len;
+            assert_eq!(image_dimensions(&jpeg), None);
+        }
+    }
+
+    #[test]
     fn resolves_relative_links_and_rejects_unsafe_urls() {
         assert_eq!(
             validate_banner_link_url("/sc/topics/detail/abc/").unwrap(),
@@ -400,7 +595,7 @@ mod tests {
                 <li><a href="http://{addr}/sc/topics/3"><img src="http://{addr}/rotationbanner/big.jpg" alt="big" /></a></li>
             </ul></div>"#
         );
-        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10].to_vec();
+        let jpeg = jpeg_header(32, 16);
         let jpeg_resp = jpeg.clone();
         let server = std::thread::spawn(move || {
             // Hold the first slide until the later slide has been requested and served.

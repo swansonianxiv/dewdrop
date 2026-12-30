@@ -1,3 +1,4 @@
+use crate::{CoreError, Result};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -88,6 +89,21 @@ pub fn find_in_path(binary: &str, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
         })
 }
 
+/// Resolve before changing the child working directory or applying environment overrides.
+pub fn resolve_program(program: &Path) -> Result<PathBuf> {
+    if program.is_absolute() {
+        return Ok(program.to_owned());
+    }
+    // find_in_path rejects names containing a slash and ignores relative PATH entries.
+    program
+        .to_str()
+        .and_then(|name| find_in_path(name, &[]))
+        .ok_or_else(|| CoreError::Spawn {
+            program: program.to_owned(),
+            source: std::io::ErrorKind::NotFound.into(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +156,59 @@ mod tests {
                 app_id: Some("id".into())
             }
         );
+    }
+
+    #[test]
+    fn program_resolution_ignores_relative_search_paths() {
+        const CHILD: &str = "DEWDROP_TEST_RESOLVE_PROGRAM";
+        const NAME: &str = "dewdrop-test-bin";
+        if env::var_os(CHILD).is_some() {
+            let cwd = env::current_dir().unwrap();
+            let absolute = cwd.join(NAME);
+            assert_eq!(resolve_program(&absolute).unwrap(), absolute);
+            let assert_missing = |path: &Path| {
+                assert!(matches!(
+                    resolve_program(path),
+                    Err(CoreError::Spawn { program, source })
+                        if program == path && source.kind() == std::io::ErrorKind::NotFound
+                ));
+            };
+            assert_missing(Path::new("./dewdrop-test-bin"));
+            let path = env::var_os("PATH").unwrap();
+            if path.is_empty() || path == "." {
+                assert_missing(Path::new(NAME));
+            } else {
+                assert_eq!(
+                    resolve_program(Path::new(NAME)).unwrap(),
+                    cwd.join("bin").join(NAME)
+                );
+            }
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        for path in [tmp.path().join(NAME), bin.join(NAME)] {
+            fs::write(&path, []).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for path in [
+            "".into(),
+            ".".into(),
+            env::join_paths([Path::new("."), &bin]).unwrap(),
+        ] {
+            let child = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "host_env::tests::program_resolution_ignores_relative_search_paths",
+                ])
+                .current_dir(tmp.path())
+                .env(CHILD, "1")
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            assert!(child.status.success(), "{child:?}");
+        }
     }
 
     #[test]

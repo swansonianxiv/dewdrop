@@ -17,6 +17,7 @@ use crate::{
         ClarityLaunchOptions, ClarityStatus, build_clarity_launch_spec, inspect_clarity_status,
     },
     game::{DetectedInstallation, detect_dqx_in_prefix},
+    host_env,
     lock::PrefixLock,
     prefix::{
         EasyPlaySaveInfo,
@@ -160,9 +161,9 @@ pub struct SessionProcessRunner;
 
 impl ProcessRunner for SessionProcessRunner {
     fn run(&self, spec: &SpawnSpec) -> Result<ProcessOutput> {
-        let mut command = Command::new(&spec.program);
+        let mut command = Command::new(host_env::resolve_program(&spec.program)?);
         if spec.scrub_appimage_env {
-            crate::host_env::apply_scrubbed_env(&mut command);
+            host_env::apply_scrubbed_env(&mut command);
         }
         if let Some(dir) = &spec.cwd {
             command.current_dir(dir);

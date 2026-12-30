@@ -12,9 +12,9 @@ use dewdrop_core::{
     CoreError,
     archive::{ArchiveFormat, ArchiveLimits, SymlinkPolicy, extract_safely, extract_with_policy},
     clarity::{
-        ClarityManager, ClpkInspection, EnglishPackUpdateStatus, all_translation_providers,
-        evaluate_clarity_updates, fetch_latest_clarity_release, inspect_clarity_status,
-        inspect_clpk,
+        ClarityManager, ClarityUpstreamRelease, ClpkInspection, EnglishPackUpdateStatus,
+        all_translation_providers, evaluate_clarity_updates, fetch_latest_clarity_release,
+        inspect_clarity_status, inspect_clpk,
     },
     config::{AppConfig, BackendKind, LoadOutcome, ProfileConfig},
     diagnostics::{
@@ -63,6 +63,33 @@ fn print_pack(pack: &ClpkInspection) {
     }
     for warning in &pack.warnings {
         println!("  Warning: {warning}");
+    }
+}
+
+fn resolve_clarity_install_pin(
+    explicit_tag: Option<&str>,
+    local_zip: bool,
+    fetch: impl FnOnce() -> dewdrop_core::Result<ClarityUpstreamRelease>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    if local_zip {
+        return (explicit_tag.map(str::to_owned), None, None);
+    }
+    if let Some(tag) = explicit_tag {
+        return (Some(tag.to_owned()), None, None);
+    }
+    match fetch() {
+        Ok(release) => (
+            Some(release.tag_name),
+            release.clarity_zip_sha256,
+            release.english_pack_sha256,
+        ),
+        Err(err) => {
+            warn!(
+                error = %err,
+                "could not resolve latest Clarity release metadata; falling back to unpinned latest URLs"
+            );
+            (None, None, None)
+        }
     }
 }
 
@@ -203,10 +230,15 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            let result = rt.block_on(manager.install_or_update(
+            let (resolved_tag, expected_zip_sha, expected_pack_sha) =
+                resolve_clarity_install_pin(tag.as_deref(), local_zip.is_some(), || {
+                    rt.block_on(fetch_latest_clarity_release())
+                });
+            let result = rt.block_on(manager.install_or_update_verified(
                 &prefix,
                 local_zip.as_deref(),
-                tag.as_deref(),
+                resolved_tag.as_deref(),
+                expected_zip_sha.as_deref(),
             ))?;
             println!("Installed Clarity at {:?}", result.executable);
             println!(
@@ -214,7 +246,11 @@ fn clarity(action: ClarityAction) -> Result<(), Box<dyn Error>> {
                 result.observed_zip_sha256
             );
             if local_zip.is_none() {
-                let pack = rt.block_on(manager.update_english_pack(&prefix, None))?;
+                let pack = rt.block_on(manager.update_english_pack_for_tag(
+                    &prefix,
+                    resolved_tag.as_deref(),
+                    expected_pack_sha.as_deref(),
+                ))?;
                 match pack.status {
                     EnglishPackUpdateStatus::Installed => {
                         println!(
@@ -897,7 +933,7 @@ fn launch(
     };
     if opts.enable_proton_log && backend.kind() == BackendKind::UmuProton {
         let dir = AppPaths::resolve()?.logs_dir();
-        std::fs::create_dir_all(&dir)?;
+        dewdrop_core::paths::ensure_private_dir(&dir)?;
         opts.proton_log_dir = Some(dir);
     }
     if matches!(mode, LaunchMode::EnglishClarity { .. }) {
@@ -1078,5 +1114,45 @@ mod tests {
         uninstall(paths, "trial", true).unwrap();
         assert!(!prefix.exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clarity_install_pin_respects_explicit_tag_local_zip_and_fresh_release() {
+        let release = || ClarityUpstreamRelease {
+            tag_name: "v6.10.0".into(),
+            normalized_version: "6.10.0".into(),
+            published_at: None,
+            clarity_zip_sha256: Some("a".repeat(64)),
+            english_pack_sha256: Some("b".repeat(64)),
+            english_pack_updated_at: None,
+        };
+        assert_eq!(
+            resolve_clarity_install_pin(None, true, || panic!("must not fetch for local zip")),
+            (None, None, None)
+        );
+        assert_eq!(
+            resolve_clarity_install_pin(Some("v6.9.0"), true, || panic!(
+                "must not fetch for local zip"
+            )),
+            (Some("v6.9.0".into()), None, None)
+        );
+        assert_eq!(
+            resolve_clarity_install_pin(Some("v6.9.0"), false, || panic!(
+                "must not override explicit tag"
+            )),
+            (Some("v6.9.0".into()), None, None)
+        );
+        assert_eq!(
+            resolve_clarity_install_pin(None, false, || Ok(release())),
+            (
+                Some("v6.10.0".into()),
+                Some("a".repeat(64)),
+                Some("b".repeat(64)),
+            )
+        );
+        assert_eq!(
+            resolve_clarity_install_pin(None, false, || Err(CoreError::InvalidClarityTag)),
+            (None, None, None)
+        );
     }
 }

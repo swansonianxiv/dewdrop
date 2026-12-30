@@ -1391,7 +1391,7 @@ impl Setup {
                 };
                 if profile.enable_proton_log && profile.backend == BackendKind::UmuProton {
                     let dir = self.paths.logs_dir();
-                    std::fs::create_dir_all(&dir)?;
+                    dewdrop_core::paths::ensure_private_dir(&dir)?;
                     options.proton_log_dir = Some(dir);
                 }
                 let summary = GameSessionSupervisor::new().run_session(
@@ -1476,14 +1476,28 @@ impl Setup {
                 use EnglishPackUpdateStatus::*;
                 let manager = ClarityManager::new(owned_paths(&self.paths));
                 let rt = tokio::runtime::Handle::current();
-                if job == Job::Clarity {
-                    rt.block_on(manager.install_or_update(prefix, None, None))?;
-                }
                 // The asset behind "latest" can change even without a new Clarity version.
-                let expected_pack_sha =
-                    fresh_pack_sha256(|| rt.block_on(fetch_latest_clarity_release()));
-                let pack =
-                    rt.block_on(manager.update_english_pack(prefix, expected_pack_sha.as_deref()))?;
+                let release = fresh_clarity_release(|| rt.block_on(fetch_latest_clarity_release()));
+                let tag = release.as_ref().map(|r| r.tag_name.as_str());
+                let expected_zip_sha = release
+                    .as_ref()
+                    .and_then(|r| r.clarity_zip_sha256.as_deref());
+                let expected_pack_sha = release
+                    .as_ref()
+                    .and_then(|r| r.english_pack_sha256.as_deref());
+                if job == Job::Clarity {
+                    rt.block_on(manager.install_or_update_verified(
+                        prefix,
+                        None,
+                        tag,
+                        expected_zip_sha,
+                    ))?;
+                }
+                let pack = rt.block_on(manager.update_english_pack_for_tag(
+                    prefix,
+                    tag,
+                    expected_pack_sha,
+                ))?;
                 if job == Job::UpdateEnglishPack {
                     return Ok(match pack.status {
                         UpdatedAndSynced { .. } => "English pack updated and Game/mods refreshed.",
@@ -1563,8 +1577,10 @@ impl Setup {
     }
 }
 
-fn fresh_pack_sha256(fetch: impl FnOnce() -> Result<ClarityUpstreamRelease>) -> Option<String> {
-    fetch().ok().and_then(|release| release.english_pack_sha256)
+fn fresh_clarity_release(
+    fetch: impl FnOnce() -> Result<ClarityUpstreamRelease>,
+) -> Option<ClarityUpstreamRelease> {
+    fetch().ok()
 }
 
 async fn prepare_trial(
@@ -1694,21 +1710,33 @@ mod tests {
     #[test]
     fn pack_verification_uses_only_the_current_release() {
         let cached = release("6.9.0", "a");
-        let rebuilt = release("6.9.0", "b");
-        let digest = fresh_pack_sha256(|| Ok(rebuilt));
-        assert_eq!(digest, Some("b".repeat(64)));
-        assert_ne!(digest, cached.english_pack_sha256);
+        let rebuilt = ClarityUpstreamRelease {
+            tag_name: "v6.10.0".into(),
+            normalized_version: "6.10.0".into(),
+            published_at: None,
+            clarity_zip_sha256: Some("c".repeat(64)),
+            english_pack_sha256: Some("b".repeat(64)),
+            english_pack_updated_at: None,
+        };
+        let fresh = fresh_clarity_release(|| Ok(rebuilt)).unwrap();
+        assert_eq!(fresh.tag_name, "v6.10.0");
+        assert_eq!(fresh.clarity_zip_sha256, Some("c".repeat(64)));
+        assert_eq!(fresh.english_pack_sha256, Some("b".repeat(64)));
+        assert_ne!(fresh.english_pack_sha256, cached.english_pack_sha256);
         assert_eq!(
-            fresh_pack_sha256(|| Err(CoreError::InvalidClarityTag)),
+            fresh_clarity_release(|| Err(CoreError::InvalidClarityTag)),
             None
         );
-        assert_eq!(
-            fresh_pack_sha256(|| Ok(ClarityUpstreamRelease {
+        let no_digests = fresh_clarity_release(|| {
+            Ok(ClarityUpstreamRelease {
+                clarity_zip_sha256: None,
                 english_pack_sha256: None,
                 ..cached
-            })),
-            None
-        );
+            })
+        })
+        .unwrap();
+        assert_eq!(no_digests.clarity_zip_sha256, None);
+        assert_eq!(no_digests.english_pack_sha256, None);
     }
 
     #[tokio::test(flavor = "current_thread")]

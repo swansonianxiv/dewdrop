@@ -12,8 +12,10 @@ use super::open_regular;
 use crate::{CoreError, Result};
 
 const MAX_PACK_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_CLPK_ENTRIES: usize = 8192;
 const EXECUTABLE_SUFFIXES: &[&str] = &[
-    ".dll", ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".msi",
+    ".dll", ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".msi", ".com", ".cpl", ".ocx", ".asi",
+    ".sys", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".reg",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -63,6 +65,42 @@ pub fn inspect_clpk(path: &Path) -> Result<ClpkInspection> {
     inspect_file(path, open_regular(path)?)
 }
 
+// Both raw inspection and extraction must validate directories before skipping them.
+pub(super) fn checked_file_name(
+    payload: &[u8],
+    offset: &mut u64,
+    entry: &zip::read::ZipFile<'_, impl Read>,
+) -> Result<Option<String>> {
+    crate::archive::advance_zip_central_header(
+        offset,
+        entry.central_header_start(),
+        || CoreError::InvalidClpk("duplicate ZIP entry"),
+        |at, lengths| {
+            let at = at as usize;
+            lengths.copy_from_slice(
+                payload
+                    .get(at..at + 6)
+                    .ok_or(CoreError::InvalidClpk("truncated ZIP header"))?,
+            );
+            Ok(())
+        },
+    )?;
+    let name = entry.name().replace('\\', "/");
+    if entry.enclosed_name().is_none()
+        || name.starts_with('/')
+        || name.contains(':')
+        || name.split('/').any(|part| part == "..")
+    {
+        return Err(CoreError::InvalidClpk("unsafe ZIP entry"));
+    }
+    let mode = entry.unix_mode().unwrap_or(0);
+    match (mode & 0o170000, entry.is_dir()) {
+        (0 | 0o040000, true) if entry.size() == 0 => Ok(None),
+        (0 | 0o100000, false) => Ok(Some(name)),
+        _ => Err(CoreError::InvalidClpk("unsafe ZIP entry")),
+    }
+}
+
 pub(super) fn inspect_file(path: &Path, file: std::fs::File) -> Result<ClpkInspection> {
     if file.metadata()?.len() > MAX_PACK_BYTES {
         return Err(CoreError::ArchiveLimitExceeded("CLPK bytes"));
@@ -90,18 +128,16 @@ pub(super) fn inspect_file(path: &Path, file: std::fs::File) -> Result<ClpkInspe
     if zip.offset() != 0 {
         return Err(CoreError::InvalidClpk("unexpected data before ZIP"));
     }
+    if zip.len() > MAX_CLPK_ENTRIES {
+        return Err(CoreError::ArchiveLimitExceeded("CLPK entry count"));
+    }
+    let mut offset = zip.central_directory_start();
     let mut executable_entries = Vec::new();
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i)?;
-        let name = entry.name().replace('\\', "/");
-        if entry.enclosed_name().is_none()
-            || entry.is_symlink()
-            || name.starts_with('/')
-            || name.contains(':')
-            || name.split('/').any(|part| part == "..")
-        {
-            return Err(CoreError::InvalidClpk("unsafe ZIP entry"));
-        }
+        let Some(name) = checked_file_name(payload, &mut offset, &entry)? else {
+            continue;
+        };
         let lower = name.trim_end_matches([' ', '.']).to_ascii_lowercase();
         if EXECUTABLE_SUFFIXES.iter().any(|ext| lower.ends_with(ext)) {
             executable_entries.push(entry.name().to_owned());
@@ -155,18 +191,51 @@ pub(super) fn inspect_file(path: &Path, file: std::fs::File) -> Result<ClpkInspe
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod fixtures {
     use super::*;
-    use std::{fs, io::Write, os::unix::fs::symlink};
+    use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    fn pack(names: &[&str], sha: Option<&str>) -> Vec<u8> {
+    pub(crate) fn files(names: &[&str]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         for name in names {
             zip.start_file(*name, SimpleFileOptions::default()).unwrap();
             zip.write_all(b"dummy").unwrap();
         }
-        let payload = zip.finish().unwrap().into_inner();
+        zip.finish().unwrap().into_inner()
+    }
+
+    pub(crate) fn directories(count: usize) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..count {
+            zip.add_directory(format!("dir{i}/"), SimpleFileOptions::default())
+                .unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    pub(crate) fn first_header(payload: &mut [u8]) -> &mut [u8] {
+        let start = payload.windows(4).position(|p| p == b"PK\x01\x02").unwrap();
+        &mut payload[start..start + 46]
+    }
+
+    pub(crate) fn special_file(mode: u16) -> Vec<u8> {
+        let mut payload = files(&["special"]);
+        first_header(&mut payload)[40..42].copy_from_slice(&mode.to_le_bytes());
+        payload
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fixtures::*, *};
+    use std::{fs, os::unix::fs::symlink};
+
+    fn pack(names: &[&str], sha: Option<&str>) -> Vec<u8> {
+        wrap_payload(files(names), sha)
+    }
+
+    fn wrap_payload(payload: Vec<u8>, sha: Option<&str>) -> Vec<u8> {
         let mut header = serde_json::json!({"language":"English","builtAt":1234,"unknown":[1,2]});
         if let Some(sha) = sha {
             header["sha"] = if sha == "match" {
@@ -184,6 +253,67 @@ mod tests {
             &payload,
         ]
         .concat()
+    }
+
+    #[test]
+    fn rejects_duplicate_central_entries_and_special_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.clpk");
+        let mut payload = files(&["one", "two"]);
+        for i in 0..payload.len() - 2 {
+            if &payload[i..i + 3] == b"two" {
+                payload[i..i + 3].copy_from_slice(b"one");
+            }
+        }
+        fs::write(&path, wrap_payload(payload, None)).unwrap();
+        assert!(matches!(
+            inspect_clpk(&path),
+            Err(CoreError::InvalidClpk("duplicate ZIP entry"))
+        ));
+        for mode in [0o010000, 0o020000, 0o040000, 0o060000, 0o120000, 0o140000] {
+            fs::write(&path, wrap_payload(special_file(mode), None)).unwrap();
+            assert!(matches!(
+                inspect_clpk(&path),
+                Err(CoreError::InvalidClpk("unsafe ZIP entry"))
+            ));
+        }
+    }
+
+    #[test]
+    fn counts_directories_toward_the_entry_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dirs.clpk");
+        fs::write(&path, wrap_payload(directories(MAX_CLPK_ENTRIES), None)).unwrap();
+        assert_eq!(inspect_clpk(&path).unwrap().entry_count, MAX_CLPK_ENTRIES);
+        fs::write(&path, wrap_payload(directories(MAX_CLPK_ENTRIES + 1), None)).unwrap();
+        assert!(matches!(
+            inspect_clpk(&path),
+            Err(CoreError::ArchiveLimitExceeded("CLPK entry count"))
+        ));
+    }
+
+    #[test]
+    fn flags_executable_plugins_scripts_and_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plugins.clpk");
+        let names = [
+            "tool.com",
+            "panel.cpl",
+            "control.ocx",
+            "plugin.asi",
+            "driver.sys",
+            "test.js",
+            "test.jse",
+            "test.wsf",
+            "test.wsh",
+            "app.hta",
+            "shortcut.lnk",
+            "keys.REG. ",
+        ];
+        fs::write(&path, pack(&names, None)).unwrap();
+        let report = inspect_clpk(&path).unwrap();
+        assert!(report.has_executable_plugins);
+        assert_eq!(report.executable_entries, names);
     }
 
     #[test]

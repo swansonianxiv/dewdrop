@@ -1,7 +1,10 @@
 use std::{
     fs::{self, File},
     io,
-    os::fd::AsRawFd,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, PermissionsExt},
+    },
     path::{Component, Path, PathBuf},
 };
 
@@ -92,6 +95,35 @@ impl AppPaths {
     pub fn logs_dir(&self) -> PathBuf {
         self.state_dir.join("logs")
     }
+}
+
+/// Leave existing directories alone, including pinned /proc/self/fd handles.
+pub fn create_private_dir_all(path: &Path) -> Result<()> {
+    if !path.is_dir() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)?;
+    }
+    Ok(())
+}
+
+/// Only tighten directories owned by the application, never a symlink target.
+pub fn ensure_private_dir(path: &Path) -> Result<()> {
+    let path: PathBuf = path.components().collect();
+    match create_private_dir_all(&path) {
+        Err(CoreError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(CoreError::InvalidPath(path));
+        }
+        result => result?,
+    }
+    if !fs::symlink_metadata(&path)?.is_dir() {
+        return Err(CoreError::InvalidPath(path));
+    }
+    // Pin the directory so a replacement symlink cannot redirect chmod.
+    let dir = open_root(&path, OFlags::PATH)?;
+    fs::set_permissions(fd_path(&dir), fs::Permissions::from_mode(0o700))?;
+    Ok(())
 }
 
 /// Reject traversal and locations reserved for private data before accessing them.
@@ -188,12 +220,29 @@ pub fn isolated_clarity_dir(prefix_dir: &Path) -> PathBuf {
 }
 
 pub fn safe_remove_dir_within(target: &Path, allowed_root: &Path) -> Result<()> {
-    let root = allowed_root.canonicalize()?;
-    let dir = target.canonicalize()?;
-    if dir == root || !dir.starts_with(&root) || target.is_symlink() {
-        return Err(CoreError::InvalidPath(target.into()));
+    let root_fd = open_root(allowed_root, OFlags::PATH)?;
+    let root: PathBuf = allowed_root.components().collect();
+    let target: PathBuf = target.components().collect();
+    // Reject parent traversal and reserved data paths before resolving any child.
+    if is_protected_path(&target, false) {
+        return Err(CoreError::InvalidPath(target));
     }
-    Ok(fs::remove_dir_all(dir)?)
+    let invalid = || CoreError::InvalidPath(target.clone());
+    let rel = target.strip_prefix(root).map_err(|_| invalid())?;
+    let leaf = rel.file_name().ok_or_else(invalid)?;
+    let flags = OFlags::PATH | OFlags::DIRECTORY;
+    let target_fd = open_beneath(&root_fd, rel, flags, Mode::empty())?;
+    let resolved = fs::read_link(fd_path(&target_fd))?;
+    if resolved == fs::read_link(fd_path(&root_fd))? || is_protected_path(&resolved, false) {
+        return Err(invalid());
+    }
+    // Keep the parent pinned while remove_dir_all operates on the leaf by name.
+    let parent_fd = match rel.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(parent) => open_beneath(&root_fd, parent, flags, Mode::empty())?,
+        None => root_fd,
+    };
+    fs::remove_dir_all(fd_path(&parent_fd).join(leaf))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -308,6 +357,59 @@ mod tests {
             default_dqx_dir(root),
             root.join("pfx/drive_c/Program Files (x86)/SquareEnix/DRAGON QUEST X")
         );
+    }
+
+    #[test]
+    fn private_directories_support_pinned_handles_and_reject_redirected_chmod() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("real");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let pinned = File::open(&dir).unwrap();
+        create_private_dir_all(&fd_path(&pinned)).unwrap();
+        let alias = tmp.path().join("alias");
+        symlink(&dir, &alias).unwrap();
+        for path in [&alias, &alias.join(".")] {
+            assert!(matches!(
+                ensure_private_dir(path),
+                Err(CoreError::InvalidPath(_))
+            ));
+        }
+        assert_eq!(
+            pinned.metadata().unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(
+            pinned.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let file = tmp.path().join("file");
+        fs::write(&file, []).unwrap();
+        assert!(matches!(
+            ensure_private_dir(&file),
+            Err(CoreError::InvalidPath(_))
+        ));
+    }
+
+    #[test]
+    fn removal_rejects_protected_paths_internal_symlinks_and_linked_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let real = root.join("real");
+        let alias = root.join("alias");
+        fs::create_dir_all(real.join("sub")).unwrap();
+        let protected = real.join("dqxclarity/cache");
+        fs::create_dir_all(&protected).unwrap();
+        assert!(safe_remove_dir_within(&protected, root).is_err());
+        assert!(protected.is_dir());
+        symlink(&real, &alias).unwrap();
+        assert!(safe_remove_dir_within(&alias.join("sub"), root).is_err());
+        assert!(safe_remove_dir_within(&alias.join("sub"), &alias.join(".")).is_err());
+        assert!(safe_remove_dir_within(&alias.join("."), root).is_err());
+        assert!(real.join("sub").is_dir());
+        safe_remove_dir_within(&real.join("sub"), root).unwrap();
+        assert!(!real.join("sub").exists());
     }
 
     #[test]

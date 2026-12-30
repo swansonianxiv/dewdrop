@@ -99,7 +99,7 @@ pub struct OsProcessRunner;
 
 impl ProcessRunner for OsProcessRunner {
     fn run(&self, spec: &SpawnSpec) -> Result<ProcessOutput> {
-        let mut command = Command::new(&spec.program);
+        let mut command = Command::new(host_env::resolve_program(&spec.program)?);
         if spec.scrub_appimage_env {
             host_env::apply_scrubbed_env(&mut command);
         }

@@ -68,7 +68,7 @@ fn backups_dir(paths: &AppPaths, profile: &str, create: bool) -> Result<PathBuf>
             return Err(CoreError::InvalidPath(path.clone()));
         }
         if create {
-            fs::create_dir_all(path)?;
+            crate::paths::ensure_private_dir(path)?;
         }
     }
     Ok(dir)
@@ -148,7 +148,7 @@ pub fn create_snapshot(
             }
             let dest = stage.path().join(&relative);
             if !layout.is_empty() {
-                fs::create_dir_all(stage.path().join("pfx"))?;
+                crate::paths::create_private_dir_all(&stage.path().join("pfx"))?;
             }
             let mut file = File::options()
                 .write(true)
@@ -340,7 +340,11 @@ mod tests {
         let (paths, prefix, lock) = fixture(tmp.path());
         fs::write(prefix.join("version"), b"before").unwrap();
         let snapshot = create_snapshot(&paths, "test", &prefix, &lock, None).unwrap();
-        fs::create_dir(paths.backups_dir("test").unwrap().join("stray")).unwrap();
+        let backups = paths.backups_dir("test").unwrap();
+        for dir in [backups.as_path(), backups.parent().unwrap()] {
+            assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
+        }
+        fs::create_dir(backups.join("stray")).unwrap();
         let listed = list_snapshots(&paths, "test").unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, snapshot.id);

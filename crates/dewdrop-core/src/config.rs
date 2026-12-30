@@ -333,7 +333,7 @@ fn save<T>(path: &Path, bytes: &[u8], replace: bool, parse: fn(&[u8]) -> Result<
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
+    crate::paths::create_private_dir_all(parent)?;
     // Serialize writers sharing the fixed .tmp and .bak names on Linux.
     let dir = File::open(parent)?;
     dir.lock()?;
@@ -366,6 +366,7 @@ fn save<T>(path: &Path, bytes: &[u8], replace: bool, parse: fn(&[u8]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn save_recover_and_report_double_corruption() {
@@ -377,6 +378,10 @@ mod tests {
         assert!(AppConfig::load_or_recover(&path).unwrap().is_none());
         let first = AppConfig::new(&paths).unwrap();
         first.create_atomic(&path).unwrap();
+        assert_eq!(
+            paths.config_dir.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         assert!(first.create_atomic(&path).is_err());
         let mut second = first.clone();
         second.profiles.get_mut("default").unwrap().use_gamescope = true;

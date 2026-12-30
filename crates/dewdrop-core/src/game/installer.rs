@@ -6,6 +6,7 @@ use std::{
 };
 
 use reqwest::Url;
+use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use tempfile::TempPath;
 
@@ -17,7 +18,7 @@ use crate::{
     config::{self, LoadOutcome},
     hash::sha256_file,
     lock::PrefixLock,
-    paths::AppPaths,
+    paths::{AppPaths, fd_path, is_protected_path, open_beneath, open_root},
     prefix::deps::{DiskSpaceStatus, available_disk_bytes, classify_disk_space},
     runtime::{CompatibilityBackend, LaunchRequest, ProcessRunner, ProtonVerb, SpawnSpec},
 };
@@ -156,11 +157,37 @@ fn find_wrapper(tree: &Path) -> Result<PathBuf> {
     ))
 }
 
+fn check_local_zip(path: Option<&Path>) -> Result<()> {
+    if let Some(path) = path
+        && is_protected_path(path, false)
+    {
+        return Err(CoreError::InvalidPath(path.into()));
+    }
+    Ok(())
+}
+
+fn open_trial_zip(path: &Path) -> Result<File> {
+    let absolute = std::path::absolute(path)?;
+    let invalid = || CoreError::InvalidPath(path.into());
+    let parent = open_root(absolute.parent().ok_or_else(invalid)?, OFlags::PATH)?;
+    // An alias above the selected directory must not disguise a protected location.
+    if is_protected_path(&std::fs::read_link(fd_path(&parent))?, false) {
+        return Err(invalid());
+    }
+    Ok(open_beneath(
+        &parent,
+        Path::new(absolute.file_name().ok_or_else(invalid)?),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?)
+}
+
 fn prepare(
     paths: &AppPaths,
     local_zip: Option<PathBuf>,
     part: Option<TempPath>,
 ) -> Result<TrialDownloadResult> {
+    check_local_zip(local_zip.as_deref())?;
     let downloads = paths.downloads_dir();
     // Serialize cache publication, hashing and extraction across profiles. Keep
     // different ZIP versions in separate trees so a running wrapper keeps its Bin/.
@@ -174,6 +201,13 @@ fn prepare(
     }
     let (installer_exe, observation) = match metadata(&zip_path)? {
         Some(meta) if meta.is_file() => {
+            // Keep the same inode pinned across the independent hash and ZIP readers.
+            let file = open_trial_zip(&zip_path)?;
+            let pinned = fd_path(&file);
+            let meta = file.metadata()?;
+            if !meta.is_file() {
+                return Err(CoreError::InvalidPath(zip_path));
+            }
             let bytes = meta.len();
             if bytes > DQX_TRIAL_MAX_DOWNLOAD_BYTES {
                 return Err(CoreError::TrialTooLarge {
@@ -182,12 +216,12 @@ fn prepare(
             }
             let observation = Observation {
                 bytes,
-                sha256: sha256_file(&zip_path)?,
+                sha256: sha256_file(&pinned)?,
             };
             let tree = observation.tree(&downloads)?;
             if metadata(&tree)?.is_none() {
                 archive::extract_safely(
-                    &zip_path,
+                    &pinned,
                     &tree,
                     ArchiveFormat::Zip,
                     ArchiveLimits::new(8 << 30, 100_000),
@@ -267,9 +301,10 @@ impl InstallCoordinator {
         local_zip: Option<&Path>,
         skip_download: bool,
     ) -> Result<TrialDownloadResult> {
+        check_local_zip(local_zip)?;
         let paths = self.paths.clone();
         let downloads = paths.downloads_dir();
-        tokio::fs::create_dir_all(&downloads).await?;
+        crate::paths::create_private_dir_all(&downloads)?;
         if !real_dir(&downloads)? {
             return Err(CoreError::InvalidPath(downloads));
         }
@@ -299,10 +334,12 @@ impl InstallCoordinator {
         opts: &InstallLaunchOptions,
     ) -> Result<SpawnSpec> {
         let executable = std::path::absolute(installer_exe)?;
-        if !executable
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        if is_protected_path(&executable, false)
+            || !executable
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
             || !metadata(&executable)?.is_some_and(|m| m.is_file())
+            || is_protected_path(&executable.canonicalize()?, false)
         {
             return Err(CoreError::InvalidInstaller(executable));
         }
@@ -407,7 +444,7 @@ mod tests {
     use std::{
         fs,
         io::{Cursor, Write},
-        os::unix::fs::symlink,
+        os::unix::fs::{PermissionsExt, symlink},
     };
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -513,6 +550,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(first.zip_path, path);
+        assert_eq!(
+            coordinator
+                .paths
+                .downloads_dir()
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
         assert!(!first.reused_cache);
         assert_eq!(first.installer_exe, first.extracted_dir.join(WRAPPER));
         assert!(
@@ -540,6 +588,54 @@ mod tests {
             coordinator.prepare_trial_installer(Some(&path), true).await,
             Err(CoreError::TrialInstallerMissing(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn protected_and_symlinked_local_zips_are_rejected() {
+        let (tmp, coordinator) = fixture();
+        let data = archive("", false);
+        for relative in ["user_settings.ini", "dqxclarity/cache/trial.zip"] {
+            let path = tmp.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &data).unwrap();
+            assert!(matches!(
+                coordinator.prepare_trial_installer(Some(&path), true).await,
+                Err(CoreError::InvalidPath(p)) if p == path
+            ));
+            assert!(matches!(
+                prepare(&coordinator.paths, Some(path.clone()), None),
+                Err(CoreError::InvalidPath(p)) if p == path
+            ));
+        }
+        assert!(!coordinator.paths.downloads_dir().exists());
+        let real = tmp.path().join("real.zip");
+        fs::write(&real, data).unwrap();
+        let alias = tmp.path().join("alias.zip");
+        symlink(&real, &alias).unwrap();
+        assert!(matches!(
+            coordinator.prepare_trial_installer(Some(&alias), true).await,
+            Err(CoreError::InvalidPath(p)) if p == alias
+        ));
+    }
+
+    #[test]
+    fn pinned_zip_still_reads_original_after_replacement() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("trial.zip");
+        let data = archive("", false);
+        fs::write(&path, &data).unwrap();
+        let file = open_trial_zip(&path).unwrap();
+        let pinned = fd_path(&file);
+        assert_eq!(
+            sha256_file(&pinned).unwrap(),
+            hex::encode(Sha256::digest(data))
+        );
+        fs::rename(&path, tmp.path().join("original.zip")).unwrap();
+        fs::write(&path, b"replacement").unwrap();
+        let tree = tmp.path().join("tree");
+        archive::extract_safely(&pinned, &tree, ArchiveFormat::Zip, ArchiveLimits::default())
+            .unwrap();
+        assert!(tree.join(WRAPPER).is_file());
     }
 
     #[tokio::test]
@@ -639,6 +735,22 @@ mod tests {
         UmuProtonBackend {
             umu_run: "/usr/bin/umu-run".into(),
             proton_path: "/tools/Proton".into(),
+        }
+    }
+
+    #[test]
+    fn trial_install_spec_rejects_protected_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("dqxclarity/cache/Setup.exe");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, []).unwrap();
+        let alias = tmp.path().join("alias");
+        symlink(exe.parent().unwrap(), &alias).unwrap();
+        for path in [exe, alias.join("Setup.exe")] {
+            assert!(matches!(
+                InstallCoordinator::build_trial_install_spec(&backend(), tmp.path(), &path, &Default::default()),
+                Err(CoreError::InvalidInstaller(p)) if p == path
+            ));
         }
     }
 
