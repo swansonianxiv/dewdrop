@@ -12,7 +12,11 @@ case "$verb" in waitforexitandrun|run|runinprefix) ;; *) exit 2 ;; esac
 unset UMU_CONTAINER_NSENTER WINEARCH STEAM_COMPAT_DATA_PATH
 export WINEDEBUG=-all
 case "$backend" in
-    wine) runner=(wine); export WINEARCH=${PIPE_WINEARCH:-win64} ;;
+    wine)
+        runner=(wine)
+        export WINEARCH=${PIPE_WINEARCH:-win64}
+        export WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-mscoree,mshtml=}
+        ;;
     umu)
         : "${PROTONPATH:?Set PROTONPATH to the Proton directory}"
         runner=(umu-run)
@@ -43,10 +47,16 @@ if [[ -f pipe_server.exe.ready ]]; then
 fi
 server_result=0
 wait "$server" || server_result=$?
-if [[ $backend == wine ]]; then timeout 15 wineserver -w; fi
-if ((server_result || client_result)) || [[ ! -f pipe_server.exe.ok || ! -f pipe_client.exe.ok ]]; then
-    echo "FAIL server=$server_result client=$client_result" >&2
-    tail -n 12 server.log client.log >&2
+wineserver_result=0
+if [[ $backend == wine ]]; then
+    timeout 15 wineserver -w || {
+        wineserver_result=$?
+        wineserver -k || true
+    }
+fi
+if ((server_result || client_result || wineserver_result)) || [[ ! -f pipe_server.exe.ok || ! -f pipe_client.exe.ok ]]; then
+    echo "FAIL server=$server_result client=$client_result wineserver=$wineserver_result" >&2
+    tail -n 20 server.log client.log >&2
     exit 1
 fi
 echo "PASS $backend pipe and HKCU token matched"
