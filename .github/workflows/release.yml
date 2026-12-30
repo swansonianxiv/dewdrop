@@ -184,10 +184,25 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  security-audit:
+    name: Release security audit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   publish:
     name: Create draft release after compatibility checks
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package, compatibility]
+    needs: [package, compatibility, security-audit]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
