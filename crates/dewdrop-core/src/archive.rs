@@ -207,7 +207,8 @@ fn extract_zip(input: File, root: &Path, limits: ArchiveLimits) -> Result<()> {
     let mut offset = zip.central_directory_start();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        let invalid = || CoreError::UnsafeArchiveEntry(entry.name().into());
+        let original = entry.name()?.replace('\\', "/");
+        let invalid = || CoreError::UnsafeArchiveEntry(original.clone().into());
         advance_zip_central_header(
             &mut offset,
             entry.central_header_start(),
@@ -217,7 +218,6 @@ fn extract_zip(input: File, root: &Path, limits: ArchiveLimits) -> Result<()> {
 
         let name = entry.enclosed_name().ok_or_else(invalid)?;
         // enclosed_name can discard a leading root or normalize internal '..'.
-        let original = entry.name().replace('\\', "/");
         if original.as_bytes().get(1) == Some(&b':') || checked_path(Path::new(&original))? != name
         {
             return Err(invalid());

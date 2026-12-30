@@ -85,7 +85,7 @@ pub(super) fn checked_file_name(
             Ok(())
         },
     )?;
-    let name = entry.name().replace('\\', "/");
+    let name = entry.name()?.replace('\\', "/");
     if entry.enclosed_name().is_none()
         || name.starts_with('/')
         || name.contains(':')
@@ -140,7 +140,7 @@ pub(super) fn inspect_file(path: &Path, file: std::fs::File) -> Result<ClpkInspe
         };
         let lower = name.trim_end_matches([' ', '.']).to_ascii_lowercase();
         if EXECUTABLE_SUFFIXES.iter().any(|ext| lower.ends_with(ext)) {
-            executable_entries.push(entry.name().to_owned());
+            executable_entries.push(entry.name()?.into_owned());
         }
     }
     let mut warnings = Vec::new();

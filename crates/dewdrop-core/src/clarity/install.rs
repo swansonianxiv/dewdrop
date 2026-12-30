@@ -157,7 +157,7 @@ fn release_layout(path: &Path) -> Result<&'static str> {
     let archive = ZipArchive::new(BufReader::new(File::open(path)?))?;
     let mut root = None;
     for name in archive.file_names() {
-        let name = name.replace('\\', "/");
+        let name = name?.replace('\\', "/");
         let (prefix, member) = match name.strip_prefix("dqxclarity/") {
             Some(member) => ("dqxclarity", member),
             None => ("", name.as_str()),
