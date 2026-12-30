@@ -2,8 +2,10 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -12,8 +14,9 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-22.04
-    permissions:
-      contents: write
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     env:
       APPIMAGETOOL_VERSION: "1.9.1"
       APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
@@ -21,6 +24,8 @@ jobs:
       TYPE2_RUNTIME_SHA256: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -106,8 +111,94 @@ jobs:
             dist/*.AppImage
             dist/SHA256SUMS.txt
 
+  compatibility:
+    name: Package smoke test (${{ matrix.distro }})
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: Ubuntu 22.04
+            image: ubuntu:22.04
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
+              xvfb x11-utils libx11-6 libx11-xcb1 libxcb1 libxcb-render0 libxcb-shm0
+              libxcb-xfixes0 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+              libxinerama1 libfontconfig1 fonts-dejavu-core libgl1 libegl1 liblzma5 libgcc-s1
+              dbus-x11 python3 ca-certificates util-linux
+          - distro: Ubuntu 24.04
+            image: ubuntu:24.04
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
+              xvfb x11-utils libx11-6 libx11-xcb1 libxcb1 libxcb-render0 libxcb-shm0
+              libxcb-xfixes0 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+              libxinerama1 libfontconfig1 fonts-dejavu-core libgl1 libegl1 liblzma5 libgcc-s1
+              dbus-x11 python3 ca-certificates util-linux
+          - distro: Fedora
+            image: fedora:latest
+            install: >-
+              dnf install -y xorg-x11-server-Xvfb xwininfo libX11 libX11-xcb libXcursor
+              libXi libXrandr libXinerama libxcb libxkbcommon libxkbcommon-x11
+              fontconfig dejavu-sans-fonts mesa-libGL mesa-libEGL xz-libs libgcc
+              dbus-daemon python3 ca-certificates procps-ng util-linux tar gzip gawk grep
+          - distro: Arch Linux
+            image: archlinux:base
+            install: >-
+              pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xwininfo
+              libx11 libxcursor libxi libxrandr libxinerama libxcb libxkbcommon
+              libxkbcommon-x11 fontconfig ttf-dejavu mesa libglvnd xz gcc-libs
+              dbus python ca-certificates procps-ng util-linux
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dewdrop-linux-x86_64
+          path: dist
+      - name: Prepare clean Linux test image
+        env:
+          BASE_IMAGE: ${{ matrix.image }}
+          INSTALL: ${{ matrix.install }}
+        run: |
+          # Install dependencies before running the actual app offline.
+          mkdir -p "$RUNNER_TEMP/dewdrop-smoke"
+          printf 'FROM %s\nRUN %s\nRUN mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix\n' \
+            "$BASE_IMAGE" "$INSTALL" > "$RUNNER_TEMP/dewdrop-smoke/Dockerfile"
+          docker build --pull -t dewdrop-smoke "$RUNNER_TEMP/dewdrop-smoke"
+      - name: Verify CLI and GUI from release artifacts
+        run: |
+          mkdir -p smoke-logs
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD/dist,target=/artifacts,readonly" \
+            --mount "type=bind,source=$PWD/tests/packaging/smoke-appimage.sh,target=/smoke.sh,readonly" \
+            --mount "type=bind,source=$PWD/smoke-logs,target=/logs" \
+            dewdrop-smoke bash /smoke.sh /artifacts /logs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-logs-${{ strategy.job-index }}
+          path: smoke-logs
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish:
+    name: Create draft release after compatibility checks
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, compatibility]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dewdrop-linux-x86_64
+          path: dist
+      - name: Verify release artifacts again
+        run: cd dist && sha256sum --strict -c SHA256SUMS.txt
       - uses: softprops/action-gh-release@v3
-        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: Dewdrop ${{ github.ref_name }}
           draft: true
@@ -118,23 +209,23 @@ jobs:
             ## How to Download & Run
 
             ### AppImage (Recommended for most Linux users)
-            1. Download **`Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage`** below.
-            2. Make it executable (right-click → **Properties → Permissions → Allow executing file as program**, or run `chmod +x Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage`).
+            1. Download **`Dewdrop-${{ needs.package.outputs.version }}-x86_64.AppImage`** below.
+            2. Make it executable (right-click → **Properties → Permissions → Allow executing file as program**, or run `chmod +x Dewdrop-${{ needs.package.outputs.version }}-x86_64.AppImage`).
             3. Double-click the file to launch Dewdrop.
 
             > **Tip:** If double-clicking doesn't open on your system (common on distros without FUSE), run:
             > ```sh
-            > ./Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage --appimage-extract-and-run
+            > ./Dewdrop-${{ needs.package.outputs.version }}-x86_64.AppImage --appimage-extract-and-run
             > ```
 
             ### Tarball (Manual Install)
-            Download **`dewdrop-${{ steps.meta.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz`**, extract it, and see `INSTALL.md` inside for desktop shortcut instructions.
+            Download **`dewdrop-${{ needs.package.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz`**, extract it, and see `INSTALL.md` inside for desktop shortcut instructions.
 
             ---
 
             ## Good to Know
             - **First time?** Dewdrop's setup wizard walks you through choosing a folder, setting up *Dragon Quest X Online*, and optionally installing English translation (`dqxclarity`).
-            - **Window not displaying properly?** Launch with software rendering: `ICED_BACKEND=tiny-skia ./Dewdrop-${{ steps.meta.outputs.version }}-x86_64.AppImage`
+            - **Window not displaying properly?** Launch with software rendering: `ICED_BACKEND=tiny-skia ./Dewdrop-${{ needs.package.outputs.version }}-x86_64.AppImage`
             - **Easy Play (`かんたんプレイ`) saves:** Unregistered Easy Play characters live locally inside your game folder and cannot be recovered if that folder is deleted.
             - **Found a bug?** Open an issue on [GitHub Issues](https://github.com/swansonianxiv/dewdrop/issues) and include the redacted summary from Dewdrop's **Diagnostics** tab.
 
