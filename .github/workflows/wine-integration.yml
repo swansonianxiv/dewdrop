@@ -9,6 +9,14 @@ on:
       - ".github/workflows/wine-integration.yml"
       - "tests/fixtures/win_pipe_harness/**"
       - "crates/dewdrop-core/tests/pipe_harness.rs"
+      - "crates/dewdrop-core/src/runtime/**"
+      - "crates/dewdrop-core/src/session/**"
+      - "crates/dewdrop-core/src/lock.rs"
+      - "crates/dewdrop-core/src/host_env.rs"
+      - "crates/dewdrop-core/src/paths.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/*/Cargo.toml"
 
 permissions:
   contents: read
@@ -40,7 +48,9 @@ jobs:
           command -v wine wineserver x86_64-w64-mingw32-gcc
 
       - name: Check harness scripts
-        run: bash -n tests/fixtures/win_pipe_harness/build_harness.sh tests/fixtures/win_pipe_harness/run_harness.sh
+        run: |
+          bash -n tests/fixtures/win_pipe_harness/build_harness.sh
+          bash -n tests/fixtures/win_pipe_harness/run_harness.sh
 
       - name: Build Win32 pipe harness fixtures
         env:

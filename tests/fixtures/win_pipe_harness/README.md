@@ -67,7 +67,8 @@ PIPE_BACKEND=umu PROTONPATH=/usr/share/steam/compatibilitytools.d/proton-cachyos
 
 [CONFIRMED FROM SOURCE] `.github/workflows/wine-integration.yml` runs the
 non-blocking System Wine harness on `ubuntu-24.04` via `workflow_dispatch`, a
-weekly schedule, and pull requests touching the workflow or harness files.
+weekly schedule, and pull requests touching the workflow, harness files,
+runtime/session/locking/host-env/path code, or Cargo manifests/lockfile.
 UMU/Proton runs locally or on self-hosted machines that already have Steam
 Runtime and Proton installed.
 
